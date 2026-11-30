@@ -1,0 +1,671 @@
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const https = require('https');
+const { spawn, execFile } = require('child_process');
+const pkg = require('./package.json');
+
+let mainWindow = null;
+let activeChild = null;
+
+function getConfigPath() {
+  return path.join(app.getPath('userData'), 'config.json');
+}
+
+function getDefaultConfig() {
+  return {
+    outputDir: path.join(os.homedir(), 'Downloads', 'flow-veo-studio'),
+    proxy: '',
+    browserVisibility: 'auto',
+    activeProfile: '',
+  };
+}
+
+function loadConfig() {
+  try {
+    const p = getConfigPath();
+    if (fs.existsSync(p)) {
+      return { ...getDefaultConfig(), ...JSON.parse(fs.readFileSync(p, 'utf-8')) };
+    }
+  } catch (_e) {}
+  return getDefaultConfig();
+}
+
+function saveConfig(cfg) {
+  const merged = { ...loadConfig(), ...cfg };
+  fs.mkdirSync(path.dirname(getConfigPath()), { recursive: true });
+  fs.writeFileSync(getConfigPath(), JSON.stringify(merged, null, 2), 'utf-8');
+  return merged;
+}
+
+function resolveGflowBin() {
+  const localBin = path.join(os.homedir(), '.local', 'bin', 'gflow.exe');
+  if (process.platform === 'win32' && fs.existsSync(localBin)) {
+    return localBin;
+  }
+  return 'gflow';
+}
+
+function sendLog(text, level = 'info') {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('gflow-log', {
+      ts: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
+      level,
+      text: String(text),
+    });
+  }
+}
+
+function tryParseJsonFromStdout(stdout) {
+  const trimmed = stdout.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch (_e) {}
+  // Sometimes structlog writes lines before the final JSON payload
+  const lines = trimmed.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const candidate = lines.slice(i).join('\n').trim();
+    if (candidate.startsWith('{') || candidate.startsWith('[')) {
+      try {
+        return JSON.parse(candidate);
+      } catch (_e) {}
+    }
+  }
+  return null;
+}
+
+function runGflow(args, options = {}) {
+  return new Promise((resolve) => {
+    const cfg = loadConfig();
+    const bin = resolveGflowBin();
+    const env = {
+      ...process.env,
+      PYTHONUTF8: '1',
+      PYTHONIOENCODING: 'utf-8',
+      FORCE_COLOR: '0',
+      NO_COLOR: '1',
+    };
+    const proxy = options.proxy !== undefined ? options.proxy : cfg.proxy;
+    if (proxy && proxy.trim()) {
+      env.GFLOW_CLI_BROWSER_PROXY = proxy.trim();
+    }
+
+    if (options.streamLogs !== false) {
+      sendLog(`> gflow ${args.join(' ')}`, 'cmd');
+    }
+
+    const child = spawn(bin, args, {
+      env,
+      windowsHide: options.windowsHide !== false,
+      shell: false,
+    });
+
+    if (options.trackActive) {
+      activeChild = child;
+    }
+
+    let stdout = '';
+    let stderr = '';
+
+    child.stdout.on('data', (chunk) => {
+      const str = chunk.toString('utf-8');
+      stdout += str;
+      if (options.streamLogs !== false) {
+        str.split(/\r?\n/).filter(Boolean).forEach((line) => sendLog(line, 'stdout'));
+      }
+    });
+
+    child.stderr.on('data', (chunk) => {
+      const str = chunk.toString('utf-8');
+      stderr += str;
+      if (options.streamLogs !== false) {
+        str.split(/\r?\n/).filter(Boolean).forEach((line) => sendLog(line, 'stderr'));
+      }
+    });
+
+    child.on('error', (err) => {
+      if (activeChild === child) activeChild = null;
+      sendLog(`Lỗi khởi chạy gflow: ${err.message}`, 'error');
+      resolve({ ok: false, code: -1, stdout, stderr: err.message, json: null });
+    });
+
+    child.on('close', (code) => {
+      if (activeChild === child) activeChild = null;
+      const parsed = tryParseJsonFromStdout(stdout);
+      if (options.streamLogs !== false) {
+        sendLog(`Hoàn tất (exit code: ${code})`, code === 0 ? 'success' : 'error');
+      }
+      resolve({
+        ok: code === 0,
+        code,
+        stdout,
+        stderr,
+        json: parsed,
+      });
+    });
+  });
+}
+
+function scanLocalProfiles() {
+  const profiles = [];
+  const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const candidates = process.env.GFLOW_CLI_HOME
+    ? [process.env.GFLOW_CLI_HOME]
+    : process.platform === 'win32'
+      ? [path.join(localApp, 'ffroliva', 'gflow-cli'), path.join(localApp, 'gflow-cli')]
+      : [path.join(os.homedir(), '.local', 'share', 'gflow-cli')];
+
+  const seen = new Set();
+  for (const baseDir of candidates) {
+    if (!fs.existsSync(baseDir)) continue;
+    try {
+      const entries = fs.readdirSync(baseDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isDirectory() && entry.name.startsWith('profile_')) {
+          const name = entry.name.replace(/^profile_/, '');
+          if (seen.has(name)) continue;
+          seen.add(name);
+          const accFile = path.join(baseDir, entry.name, '.gflow_account');
+          let account = '';
+          if (fs.existsSync(accFile)) {
+            try {
+              account = fs.readFileSync(accFile, 'utf-8').trim();
+            } catch (_e) {}
+          }
+          profiles.push({ name, account, dir: path.join(baseDir, entry.name) });
+        }
+      }
+    } catch (_e) {}
+  }
+  return profiles;
+}
+
+function scanGalleryDir(dirPath) {
+  const results = [];
+  if (!dirPath || !fs.existsSync(dirPath)) return results;
+
+  const imgExts = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+  const vidExts = new Set(['.mp4', '.webm', '.mov']);
+
+  function walk(dir, depth) {
+    if (depth > 3) return;
+    let items;
+    try {
+      items = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (_e) {
+      return;
+    }
+    for (const item of items) {
+      const full = path.join(dir, item.name);
+      if (item.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (item.isFile()) {
+        const ext = path.extname(item.name).toLowerCase();
+        if (imgExts.has(ext) || vidExts.has(ext)) {
+          try {
+            const st = fs.statSync(full);
+            results.push({
+              name: item.name,
+              path: full,
+              ext,
+              type: vidExts.has(ext) ? 'video' : 'image',
+              size: st.size,
+              mtimeMs: st.mtimeMs,
+            });
+          } catch (_e) {}
+        }
+      }
+    }
+  }
+
+  walk(dirPath, 0);
+  results.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return results.slice(0, 200);
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1320,
+    height: 860,
+    minWidth: 1024,
+    minHeight: 700,
+    backgroundColor: '#090b10',
+    icon: path.join(__dirname, 'renderer', 'logo.png'),
+    title: 'Flow Veo Studio — Đường Thọ',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: false, // Allow local file:// preview of generated images/videos
+    },
+  });
+
+  mainWindow.setMenuBarVisibility(false);
+  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+app.whenReady().then(() => {
+  const cfg = loadConfig();
+  try {
+    fs.mkdirSync(cfg.outputDir, { recursive: true });
+  } catch (_e) {}
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (activeChild && activeChild.pid) {
+    try {
+      if (process.platform === 'win32') {
+        execFile('taskkill', ['/pid', String(activeChild.pid), '/T', '/F']);
+      } else {
+        activeChild.kill('SIGTERM');
+      }
+    } catch (_e) {}
+  }
+  if (process.platform !== 'darwin') app.quit();
+});
+
+// ================= IPC HANDLERS =================
+
+ipcMain.handle('get-config', () => loadConfig());
+ipcMain.handle('save-config', (_e, cfg) => {
+  const updated = saveConfig(cfg);
+  try {
+    fs.mkdirSync(updated.outputDir, { recursive: true });
+  } catch (_err) {}
+  return updated;
+});
+
+ipcMain.handle('check-env', async () => {
+  const gflowLocal = path.join(os.homedir(), '.local', 'bin', 'gflow.exe');
+  let hasGflow = process.platform === 'win32' && fs.existsSync(gflowLocal);
+  if (!hasGflow) {
+    hasGflow = await new Promise((resolve) => {
+      execFile(process.platform === 'win32' ? 'where' : 'which', ['gflow'], (err) => resolve(!err));
+    });
+  }
+  const chromePaths = [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+  ];
+  const hasChrome = process.platform !== 'win32' || chromePaths.some((p) => p && fs.existsSync(p));
+  return { hasGflow, hasChrome };
+});
+
+ipcMain.handle('install-engine', async () => {
+  return new Promise((resolve) => {
+    const psScript = `
+      $ErrorActionPreference = 'Stop'
+      $localBin = Join-Path $env:USERPROFILE '.local\\bin'
+      if ($env:Path -notlike "*$localBin*") { $env:Path = "$localBin;$env:Path" }
+      if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+        Write-Output '>>> Dang tai va cai dat uv...'
+        irm https://astral.sh/uv/install.ps1 | iex
+        $env:Path = "$localBin;$env:Path"
+      }
+      Write-Output '>>> Dang cai dat gflow-cli...'
+      uv tool install --upgrade gflow-cli
+      Write-Output '>>> Dang cai dat Playwright Chromium (~150MB)...'
+      uv tool run --from gflow-cli playwright install chromium
+      Write-Output '>>> HOAN TAT CAI DAT LOI!'
+    `;
+    sendLog('Bắt đầu cài đặt tự động uv + gflow-cli + Playwright Chromium...', 'cmd');
+    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psScript], {
+      windowsHide: true,
+    });
+    activeChild = child;
+    child.stdout.on('data', (d) => d.toString('utf-8').split(/\r?\n/).filter(Boolean).forEach((l) => sendLog(l, 'stdout')));
+    child.stderr.on('data', (d) => d.toString('utf-8').split(/\r?\n/).filter(Boolean).forEach((l) => sendLog(l, 'stderr')));
+    child.on('close', (code) => {
+      if (activeChild === child) activeChild = null;
+      sendLog(`Cài đặt kết thúc (exit code: ${code})`, code === 0 ? 'success' : 'error');
+      resolve({ ok: code === 0, code });
+    });
+    child.on('error', (err) => {
+      if (activeChild === child) activeChild = null;
+      sendLog(`Lỗi cài đặt: ${err.message}`, 'error');
+      resolve({ ok: false, code: -1 });
+    });
+  });
+});
+
+ipcMain.handle('auth-list', async () => {
+  const local = scanLocalProfiles();
+  const res = await runGflow(['auth', 'list'], { streamLogs: false });
+  return { ok: res.ok, profiles: local, raw: res.stdout || res.stderr };
+});
+
+ipcMain.handle('auth-login', async (_e, opts = {}) => {
+  const args = ['auth', 'login', '--browser', 'chrome'];
+  if (opts.profile && opts.profile.trim()) {
+    args.push('--profile', opts.profile.trim());
+  }
+  return runGflow(args, { proxy: opts.proxy, windowsHide: false, trackActive: true });
+});
+
+ipcMain.handle('auth-status', async (_e, profile) => {
+  const args = ['auth', 'status'];
+  if (profile) args.push('--profile', profile);
+  return runGflow(args, { streamLogs: true });
+});
+
+ipcMain.handle('auth-use', async (_e, profile) => {
+  saveConfig({ activeProfile: profile || '' });
+  if (!profile) return { ok: true };
+  return runGflow(['auth', 'use', profile], { streamLogs: true });
+});
+
+ipcMain.handle('credits-user', async (_e, profile) => {
+  const args = ['credits', 'user'];
+  if (profile) args.push('--profile', profile);
+  return runGflow(args, { streamLogs: true });
+});
+
+ipcMain.handle('run-doctor', async () => {
+  return runGflow(['doctor'], { streamLogs: true });
+});
+
+ipcMain.handle('update-gflow', async () => {
+  return runGflow(['update'], { streamLogs: true, trackActive: true });
+});
+
+function compareSemver(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map(Number);
+  const pb = String(b || '').replace(/^v/i, '').split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
+function fetchJsonHttps(url) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      url,
+      { headers: { 'User-Agent': 'Flow-Veo-Studio-Updater', Accept: 'application/vnd.github+json' } },
+      (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          return resolve(fetchJsonHttps(res.headers.location));
+        }
+        let data = '';
+        res.on('data', (c) => (data += c));
+        res.on('end', () => {
+          if (res.statusCode !== 200) return reject(new Error(`HTTP ${res.statusCode}`));
+          try { resolve(JSON.parse(data)); } catch (e) { reject(e); }
+        });
+      }
+    );
+    req.on('error', reject);
+  });
+}
+
+function downloadFileHttps(url, destPath) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'Flow-Veo-Studio-Updater' } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        return resolve(downloadFileHttps(res.headers.location, destPath));
+      }
+      if (res.statusCode !== 200) return reject(new Error(`HTTP ${res.statusCode}`));
+      const file = fs.createWriteStream(destPath);
+      res.pipe(file);
+      file.on('finish', () => file.close(() => resolve(destPath)));
+      file.on('error', reject);
+    });
+    req.on('error', reject);
+  });
+}
+
+ipcMain.handle('check-app-update', async () => {
+  const repo = (pkg.githubRepo || '').trim();
+  const currentVersion = pkg.version || app.getVersion();
+  if (!repo) return { ok: false, configured: false, currentVersion };
+  try {
+    const rel = await fetchJsonHttps(`https://api.github.com/repos/${repo}/releases/latest`);
+    const latestVersion = String(rel.tag_name || '').replace(/^v/i, '');
+    const exeAsset = (rel.assets || []).find((a) => /\.exe$/i.test(a.name));
+    const hasUpdate = latestVersion && compareSemver(latestVersion, currentVersion) > 0;
+    return {
+      ok: true,
+      configured: true,
+      currentVersion,
+      latestVersion,
+      hasUpdate,
+      releaseUrl: rel.html_url || `https://github.com/${repo}/releases`,
+      downloadUrl: exeAsset ? exeAsset.browser_download_url : '',
+      assetName: exeAsset ? exeAsset.name : '',
+      notes: rel.body || '',
+    };
+  } catch (err) {
+    return { ok: false, configured: true, currentVersion, error: err.message };
+  }
+});
+
+ipcMain.handle('download-app-update', async (_e, { downloadUrl, assetName, releaseUrl }) => {
+  if (!downloadUrl) {
+    if (releaseUrl) await shell.openExternal(releaseUrl);
+    return { ok: true, openedBrowser: true };
+  }
+  try {
+    const tmpExe = path.join(os.tmpdir(), assetName || `Flow-Veo-Studio-update-${Date.now()}.exe`);
+    sendLog(`Đang tải bản cập nhật mới từ GitHub...`, 'cmd');
+    await downloadFileHttps(downloadUrl, tmpExe);
+    sendLog(`Đã tải xong: ${tmpExe}`, 'success');
+
+    // If running as packaged portable exe, auto-replace & relaunch
+    const portableExe = process.env.PORTABLE_EXECUTABLE_FILE;
+    if (portableExe && fs.existsSync(portableExe)) {
+      const batPath = path.join(os.tmpdir(), `update_flow_veo_${Date.now()}.bat`);
+      const bat = [
+        '@echo off',
+        'timeout /t 2 /nobreak >nul',
+        `copy /Y "${tmpExe}" "${portableExe}" >nul`,
+        `start "" "${portableExe}"`,
+        `del "${tmpExe}" >nul 2>&1`,
+        'del "%~f0" >nul 2>&1',
+      ].join('\r\n');
+      fs.writeFileSync(batPath, bat, 'utf-8');
+      spawn('cmd.exe', ['/c', batPath], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      app.quit();
+      return { ok: true, restarting: true };
+    }
+
+    // Fallback: show downloaded exe in Explorer
+    shell.showItemInFolder(tmpExe);
+    return { ok: true, path: tmpExe };
+  } catch (err) {
+    sendLog(`Lỗi tải cập nhật: ${err.message}`, 'error');
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('generate-image', async (_e, opts) => {
+  const cfg = loadConfig();
+  const mode = opts.mode === 'i2i' ? 'i2i' : 't2i';
+  const outDir = path.join(opts.outputDir || cfg.outputDir, 'images');
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const args = ['image', mode];
+  if (mode === 'i2i' && Array.isArray(opts.refs)) {
+    for (const ref of opts.refs) {
+      if (ref && ref.trim()) args.push('--ref', ref.trim());
+    }
+  }
+  if (opts.model) args.push('--model', opts.model);
+  if (opts.aspect) args.push('--aspect', opts.aspect);
+  if (opts.count && Number(opts.count) >= 1) args.push('-n', String(opts.count));
+  args.push('--out', outDir);
+
+  const profile = opts.profile !== undefined ? opts.profile : cfg.activeProfile;
+  if (profile) args.push('--profile', profile);
+
+  const vis = opts.browserVisibility || cfg.browserVisibility || 'auto';
+  if (vis) args.push('--browser-visibility', vis);
+
+  args.push('--json');
+  args.push(opts.prompt);
+
+  return runGflow(args, { trackActive: true });
+});
+
+ipcMain.handle('generate-video', async (_e, opts) => {
+  const cfg = loadConfig();
+  const mode = ['t2v', 'i2v', 'r2v'].includes(opts.mode) ? opts.mode : 't2v';
+  const outDir = path.join(opts.outputDir || cfg.outputDir, 'videos');
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const args = ['video', mode];
+
+  if (mode === 'i2v') {
+    if (opts.initialFrame) args.push('--initial-frame', opts.initialFrame);
+    if (opts.endFrame) args.push('--end-frame', opts.endFrame);
+  } else if (mode === 'r2v' && Array.isArray(opts.refs)) {
+    for (const ref of opts.refs) {
+      if (ref && ref.trim()) args.push('--ref', ref.trim());
+    }
+  }
+
+  if (opts.model) args.push('--model', opts.model);
+  if (opts.aspect) args.push('--aspect', opts.aspect);
+  if (opts.duration) args.push('--duration', String(opts.duration));
+  // Resolution is only supported by Omni models
+  if (opts.resolution && opts.model && opts.model.startsWith('omni')) {
+    args.push('--resolution', opts.resolution);
+  }
+  if (opts.count && Number(opts.count) >= 1) args.push('--count', String(opts.count));
+  if (opts.maxCredits !== undefined && opts.maxCredits !== '' && Number(opts.maxCredits) >= 0) {
+    args.push('--max-credits', String(opts.maxCredits));
+  }
+
+  args.push('--out-dir', outDir);
+
+  const profile = opts.profile !== undefined ? opts.profile : cfg.activeProfile;
+  if (profile) args.push('--profile', profile);
+
+  const vis = opts.browserVisibility || cfg.browserVisibility || 'auto';
+  if (vis) args.push('--browser-visibility', vis);
+
+  args.push('--json');
+  args.push(opts.prompt);
+
+  return runGflow(args, { trackActive: true });
+});
+
+ipcMain.handle('cancel-active', async () => {
+  if (!activeChild || !activeChild.pid) return { ok: false, message: 'Không có tác vụ đang chạy.' };
+  const pid = activeChild.pid;
+  try {
+    if (process.platform === 'win32') {
+      execFile('taskkill', ['/pid', String(pid), '/T', '/F']);
+    } else {
+      activeChild.kill('SIGTERM');
+    }
+    sendLog(`Đã hủy tác vụ (PID ${pid})`, 'error');
+    activeChild = null;
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, message: err.message };
+  }
+});
+
+ipcMain.handle('select-files', async (_e, opts = {}) => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: opts.title || 'Chọn tệp',
+    properties: opts.multi ? ['openFile', 'multiSelections'] : ['openFile'],
+    filters: opts.filters || [
+      { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] },
+      { name: 'All Files', extensions: ['*'] },
+    ],
+  });
+  return res.canceled ? [] : res.filePaths;
+});
+
+ipcMain.handle('select-folder', async () => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: 'Chọn thư mục lưu kết quả',
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  return res.canceled ? null : res.filePaths[0];
+});
+
+ipcMain.handle('open-external', async (_e, url) => {
+  if (url && /^https?:\/\//i.test(url)) {
+    await shell.openExternal(url);
+  }
+});
+
+ipcMain.handle('open-path', async (_e, targetPath) => {
+  if (!targetPath) return;
+  if (fs.existsSync(targetPath)) {
+    const st = fs.statSync(targetPath);
+    if (st.isDirectory()) {
+      await shell.openPath(targetPath);
+    } else {
+      shell.showItemInFolder(targetPath);
+    }
+  }
+});
+
+ipcMain.handle('scan-gallery', async (_e, dirPath) => {
+  const cfg = loadConfig();
+  return scanGalleryDir(dirPath || cfg.outputDir);
+});
+
+ipcMain.handle('delete-files', async (_e, filePaths) => {
+  const cfg = loadConfig();
+  const root = path.resolve(cfg.outputDir);
+  let deleted = 0;
+  for (const p of Array.isArray(filePaths) ? filePaths : []) {
+    try {
+      const resolved = path.resolve(p);
+      if (resolved.startsWith(root) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+        fs.unlinkSync(resolved);
+        deleted++;
+      }
+    } catch (_err) {}
+  }
+  return { ok: true, deleted };
+});
+
+ipcMain.handle('export-bulk', async (_e, { paths, label }) => {
+  const list = (Array.isArray(paths) ? paths : []).filter((p) => p && fs.existsSync(p));
+  if (!list.length) return { ok: false, message: 'Chưa chọn tệp nào.' };
+
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: `Chọn thư mục để lưu ${list.length} tệp (${label || 'media'})`,
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (res.canceled || !res.filePaths[0]) return { ok: false, canceled: true };
+
+  const destDir = res.filePaths[0];
+  let copied = 0;
+  for (const src of list) {
+    try {
+      const base = path.basename(src);
+      let dest = path.join(destDir, base);
+      if (fs.existsSync(dest)) {
+        const ext = path.extname(base);
+        const stem = path.basename(base, ext);
+        dest = path.join(destDir, `${stem}_${Date.now()}_${copied}${ext}`);
+      }
+      fs.copyFileSync(src, dest);
+      copied++;
+    } catch (_err) {}
+  }
+  await shell.openPath(destDir);
+  return { ok: true, copied, destDir };
+});
+
+ipcMain.handle('read-text-file', async (_e, filePath) => {
+  if (!filePath || !fs.existsSync(filePath)) return '';
+  return fs.readFileSync(filePath, 'utf-8');
+});

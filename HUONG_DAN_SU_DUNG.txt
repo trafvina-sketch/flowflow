@@ -1,0 +1,22 @@
+============================================================
+  FLOW VEO STUDIO — HƯỚNG DẪN SỬ DỤNG NHANH
+  Hỗ trợ: Đường Thọ — 0934 415 387 (Zalo)
+  Website: https://gencpu.com | https://genpixo.com
+============================================================
+
+1. YÊU CẦU TRÊN MÁY TÍNH (Windows 10/11 64-bit):
+   - Có sẵn trình duyệt Google Chrome.
+   - Có tài khoản Google truy cập được Google Flow (flow.google.com).
+
+2. CHẠY LẦN ĐẦU TRÊN MÁY MỚI:
+   - Nhấp đúp file: Flow-Veo-Studio-DuongTho.exe
+   - Nếu máy chưa cài lõi xử lý, phần mềm sẽ hiện thanh thông báo trên cùng:
+     -> Bấm nút "Cài đặt tự động ngay" (chờ ~2 phút, chỉ cần làm 1 lần duy nhất).
+
+3. ĐĂNG NHẬP & SỬ DỤNG:
+   - Bấm "+ Đăng nhập" ở góc trên bên trái -> Đăng nhập tài khoản Google Flow trên cửa sổ Chrome vừa bật lên.
+   - Sau khi đăng nhập xong:
+     + Tab "Tạo Ảnh": Tạo ảnh T2I / I2I (không tốn credit).
+     + Tab "Tạo Video": Tạo video T2V / I2V / R2V (chọn Veo 3.1 Lite hoặc Omni 1.2 Flash).
+     + Tab "Chạy Hàng Loạt": Tạo ảnh/video số lượng lớn từ danh sách prompt hoặc nhiều ảnh cùng lúc.
+     + Tab "Thư Viện": Xem riêng Kho Ảnh & Kho Video, tải số lượng lớn hoặc xóa file.
