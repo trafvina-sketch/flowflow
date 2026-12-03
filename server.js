@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn, execFile } = require('child_process');
+const { snapshotDir, renameGeneratedOutputs } = require('./lib/flow-helpers');
 
 const PORT = Number(process.env.PORT || 3838);
 const HOST = '127.0.0.1';
@@ -22,6 +23,7 @@ function getDefaultConfig() {
     proxy: '',
     browserVisibility: 'auto',
     activeProfile: '',
+    activeProjectId: '',
   };
 }
 
@@ -318,6 +320,36 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, await runGflow(['update'], { streamLogs: true, trackActive: true }));
     }
 
+    // Projects (gom chung vào 1 dự án Flow)
+    const fetchLatestProjectId = async (profile) => {
+      const args = ['project', 'list', '--limit', '1', '--json'];
+      if (profile) args.push('--profile', profile);
+      const r = await runGflow(args, { streamLogs: false });
+      if (r.ok && r.json && Array.isArray(r.json.projects) && r.json.projects[0]) {
+        return r.json.projects[0].project_id || '';
+      }
+      return '';
+    };
+
+    if (pathname === '/api/projects' && req.method === 'GET') {
+      const profile = urlObj.searchParams.get('profile') || '';
+      const args = ['project', 'list', '--limit', '50', '--json'];
+      if (profile) args.push('--profile', profile);
+      const r = await runGflow(args, { streamLogs: false });
+      const projects = r.ok && r.json && Array.isArray(r.json.projects) ? r.json.projects : [];
+      return sendJson(res, 200, { ok: r.ok, projects });
+    }
+
+    if (pathname === '/api/projects/create' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const args = ['project', 'create', '--json'];
+      if (body.title && body.title.trim()) args.push('--title', body.title.trim());
+      if (body.profile) args.push('--profile', body.profile);
+      const r = await runGflow(args, { streamLogs: true, windowsHide: false, trackActive: true });
+      const projectId = r.json?.project_id || (r.ok ? await fetchLatestProjectId(body.profile) : '');
+      return sendJson(res, 200, { ...r, projectId });
+    }
+
     // Generation
     if (pathname === '/api/generate/image' && req.method === 'POST') {
       const opts = await readJsonBody(req);
@@ -325,6 +357,7 @@ const server = http.createServer(async (req, res) => {
       const mode = opts.mode === 'i2i' ? 'i2i' : 't2i';
       const outDir = path.join(opts.outputDir || cfg.outputDir, 'images');
       fs.mkdirSync(outDir, { recursive: true });
+      const beforeMap = snapshotDir(outDir);
 
       const args = ['image', mode];
       if (mode === 'i2i' && Array.isArray(opts.refs)) {
@@ -336,11 +369,24 @@ const server = http.createServer(async (req, res) => {
       args.push('--out', outDir);
       const profile = opts.profile !== undefined ? opts.profile : cfg.activeProfile;
       if (profile) args.push('--profile', profile);
+      const projectId = (opts.projectId || '').trim();
+      if (projectId) args.push('--project', projectId);
+      else if (opts.projectTitle && opts.projectTitle.trim()) args.push('--project-title', opts.projectTitle.trim());
       const vis = opts.browserVisibility || cfg.browserVisibility || 'auto';
       if (vis) args.push('--browser-visibility', vis);
       args.push('--json', opts.prompt);
 
-      return sendJson(res, 200, await runGflow(args, { trackActive: true }));
+      const r = await runGflow(args, { trackActive: true });
+      if (r.ok) {
+        const savedFiles = renameGeneratedOutputs(outDir, beforeMap, r.json, opts.filePrefix);
+        let resolvedProjectId = projectId || r.json?.project_id || '';
+        if (!resolvedProjectId) resolvedProjectId = await fetchLatestProjectId(profile);
+        if (savedFiles.length && opts.filePrefix) {
+          broadcastLog(`Đã lưu theo STT/Scene: ${savedFiles.map((f) => path.basename(f)).join(', ')}`, 'success');
+        }
+        return sendJson(res, 200, { ...r, projectId: resolvedProjectId, savedFiles });
+      }
+      return sendJson(res, 200, r);
     }
 
     if (pathname === '/api/generate/video' && req.method === 'POST') {
@@ -349,6 +395,7 @@ const server = http.createServer(async (req, res) => {
       const mode = ['t2v', 'i2v', 'r2v'].includes(opts.mode) ? opts.mode : 't2v';
       const outDir = path.join(opts.outputDir || cfg.outputDir, 'videos');
       fs.mkdirSync(outDir, { recursive: true });
+      const beforeMap = snapshotDir(outDir);
 
       const args = ['video', mode];
       if (mode === 'i2v') {
@@ -370,11 +417,24 @@ const server = http.createServer(async (req, res) => {
       args.push('--out-dir', outDir);
       const profile = opts.profile !== undefined ? opts.profile : cfg.activeProfile;
       if (profile) args.push('--profile', profile);
+      const projectId = (opts.projectId || '').trim();
+      if (projectId) args.push('--project', projectId);
+      else if (opts.projectTitle && opts.projectTitle.trim()) args.push('--project-title', opts.projectTitle.trim());
       const vis = opts.browserVisibility || cfg.browserVisibility || 'auto';
       if (vis) args.push('--browser-visibility', vis);
       args.push('--json', opts.prompt);
 
-      return sendJson(res, 200, await runGflow(args, { trackActive: true }));
+      const r = await runGflow(args, { trackActive: true });
+      if (r.ok) {
+        const savedFiles = renameGeneratedOutputs(outDir, beforeMap, r.json, opts.filePrefix);
+        let resolvedProjectId = projectId || r.json?.project_id || '';
+        if (!resolvedProjectId) resolvedProjectId = await fetchLatestProjectId(profile);
+        if (savedFiles.length && opts.filePrefix) {
+          broadcastLog(`Đã lưu theo STT/Scene: ${savedFiles.map((f) => path.basename(f)).join(', ')}`, 'success');
+        }
+        return sendJson(res, 200, { ...r, projectId: resolvedProjectId, savedFiles });
+      }
+      return sendJson(res, 200, r);
     }
 
     if (pathname === '/api/cancel' && req.method === 'POST') {
@@ -387,14 +447,16 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
-    // Upload files from browser (base64 JSON) -> saved in .local-data/uploads
+    // Upload files from browser (base64 JSON) -> saved in .local-data/uploads/<batchTs>/<origName>
     if (pathname === '/api/upload' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const files = Array.isArray(body.files) ? body.files : [];
+      const batchDir = path.join(UPLOADS_DIR, String(Date.now()));
+      fs.mkdirSync(batchDir, { recursive: true });
       const savedPaths = [];
       for (const f of files) {
-        const safeName = `${Date.now()}_${path.basename(f.name || 'file.bin').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-        const dest = path.join(UPLOADS_DIR, safeName);
+        const safeName = path.basename(f.name || 'file.bin').replace(/[<>:"/\\|?*]+/g, '_');
+        const dest = path.join(batchDir, safeName);
         const buf = Buffer.from(f.base64 || '', 'base64');
         fs.writeFileSync(dest, buf);
         savedPaths.push(dest);

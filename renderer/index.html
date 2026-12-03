@@ -35,6 +35,20 @@
         </div>
       </div>
 
+      <!-- SHARED FLOW PROJECT WIDGET (TRÁNH TẠO RÁC NHIỀU DỰ ÁN) -->
+      <div class="project-card">
+        <div class="account-top">
+          <span class="mini-label">📁 Dự án Flow chung</span>
+          <div class="mini-actions">
+            <button id="btnRefreshProjects" class="link-btn" title="Tải lại danh sách dự án">↻</button>
+            <button id="btnNewProject" class="link-btn" title="Tạo 1 dự án mới trên Flow">+ Mới</button>
+          </div>
+        </div>
+        <select id="globalProjectSelect" class="select-compact">
+          <option value="">✨ Tự gom chung 1 dự án</option>
+        </select>
+      </div>
+
       <!-- NAVIGATION -->
       <nav class="nav-menu">
         <button class="nav-item active" data-tab="image">
@@ -351,7 +365,7 @@
           <header class="page-header">
             <div>
               <h2>Tạo Số Lượng Lớn (Batch Queue)</h2>
-              <p class="subtitle">Tạo hàng loạt Ảnh T2I, Video T2V hoặc Video I2V từ nhiều ảnh cùng lúc</p>
+              <p class="subtitle">Hỗ trợ Ảnh T2I/I2I &amp; Video T2V/I2V/R2V — tự gom chung 1 dự án Flow &amp; xuất file theo STT / Scene</p>
             </div>
           </header>
 
@@ -360,9 +374,11 @@
               <div class="form-group">
                 <label>Loại tác vụ SLL</label>
                 <select id="batchType">
-                  <option value="image-t2i">Ảnh SLL — Text → Image</option>
-                  <option value="video-t2v">Video SLL — Text → Video</option>
+                  <option value="image-t2i">Ảnh SLL — Text → Image (T2I)</option>
+                  <option value="image-i2i">Ảnh SLL — Ảnh tham chiếu (I2I)</option>
+                  <option value="video-t2v">Video SLL — Text → Video (T2V)</option>
                   <option value="video-i2v">Video SLL — Nhiều Ảnh → Video (I2V)</option>
+                  <option value="video-r2v">Video SLL — Đa ảnh tham chiếu (R2V)</option>
                 </select>
               </div>
               <div class="form-group">
@@ -370,8 +386,8 @@
                 <select id="batchModel">
                   <option value="nano2">nano2 (Ảnh)</option>
                   <option value="nano-pro">nano-pro (Ảnh)</option>
-                  <option value="veo-lite">veo-lite (Video)</option>
-                  <option value="omni-1.2-flash">omni-1.2-flash (Video)</option>
+                  <option value="veo-lite">veo-lite (Video — tối đa 3 ảnh ref)</option>
+                  <option value="omni-1.2-flash">omni-1.2-flash (Video — tối đa 7 ảnh ref)</option>
                 </select>
               </div>
               <div class="form-group">
@@ -383,7 +399,7 @@
                 </select>
               </div>
               <div class="form-group">
-                <label>Số lượng / mỗi lần (1–4)</label>
+                <label>Số lượng / mỗi cảnh (1–4)</label>
                 <select id="batchCountPerJob">
                   <option value="1" selected>1 kết quả</option>
                   <option value="2">2 kết quả</option>
@@ -393,39 +409,85 @@
               </div>
             </div>
 
-            <div class="grid-2">
+            <!-- Batch Video options (duration & resolution) -->
+            <div id="batchVideoOpts" class="grid-2 hidden">
               <div class="form-group">
-                <label>Lặp lại mỗi prompt (tạo SLL từ 1 prompt)</label>
-                <select id="batchRepeat">
-                  <option value="1" selected>x1 (Không lặp)</option>
-                  <option value="2">x2 lần</option>
-                  <option value="3">x3 lần</option>
-                  <option value="5">x5 lần</option>
-                  <option value="10">x10 lần</option>
+                <label>Thời lượng video (giây)</label>
+                <select id="batchDuration">
+                  <option value="">Mặc định của Flow</option>
+                  <option value="4">4 giây</option>
+                  <option value="6">6 giây</option>
+                  <option value="8">8 giây</option>
+                  <option value="10">10 giây (Omni)</option>
+                  <option value="12">12 giây (Omni 1.2)</option>
+                  <option value="15">15 giây (Omni 1.2)</option>
                 </select>
               </div>
               <div class="form-group">
-                <label>Nghỉ giữa mỗi lệnh (giây)</label>
-                <input type="number" id="batchDelay" value="3" min="0" max="120" />
+                <label>Độ phân giải (chỉ Omni)</label>
+                <select id="batchResolution">
+                  <option value="">Mặc định</option>
+                  <option value="360p">360p (Nhanh)</option>
+                  <option value="720p">720p (Nét)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Shared Project + Scene/STT Naming -->
+            <div class="grid-4">
+              <div class="form-group">
+                <label>📁 Tên dự án gom chung trên Flow</label>
+                <input type="text" id="batchProjectTitle" placeholder="VD: Phim_Lang_Que_01 (gom tất cả vào 1 chỗ)" />
+              </div>
+              <div class="form-group">
+                <label>🏷️ Tiền tố tên file xuất</label>
+                <input type="text" id="batchFilePrefix" value="Scene" placeholder="VD: Scene, Canh, Tap1" />
+              </div>
+              <div class="form-group">
+                <label>🔢 STT bắt đầu</label>
+                <input type="number" id="batchStartNum" value="1" min="1" max="9999" />
+              </div>
+              <div class="form-group">
+                <label>Lặp prompt / Nghỉ (giây)</label>
+                <div class="inline-pair">
+                  <select id="batchRepeat" title="Số lần lặp lại mỗi prompt">
+                    <option value="1" selected>x1</option>
+                    <option value="2">x2</option>
+                    <option value="3">x3</option>
+                    <option value="5">x5</option>
+                    <option value="10">x10</option>
+                  </select>
+                  <input type="number" id="batchDelay" value="3" min="0" max="120" title="Nghỉ giữa các lệnh (giây)" />
+                </div>
               </div>
             </div>
 
             <!-- Batch I2V multi-image picker -->
             <div id="batchI2vPicker" class="form-group hidden">
               <div class="label-row">
-                <label>Chọn nhiều ảnh đầu vào (mỗi ảnh sẽ tạo thành 1 video I2V)</label>
+                <label>Chọn nhiều ảnh đầu vào (tự sắp xếp theo STT — mỗi ảnh tạo 1 video I2V giữ nguyên STT/Scene)</label>
                 <button id="btnClearBatchImages" class="link-btn danger">Xóa hết ảnh</button>
               </div>
               <button id="btnPickBatchImages" class="upload-dropzone compact">🖼️ Chọn hàng loạt ảnh từ máy tính...</button>
               <div id="batchImageChips" class="file-chips"></div>
             </div>
 
+            <!-- Batch R2V / I2I shared reference images picker -->
+            <div id="batchRefPicker" class="form-group hidden">
+              <div class="label-row">
+                <label id="batchRefLabel">Ảnh tham chiếu dùng chung cho cả loạt cảnh (Omni tối đa 7 ảnh, Veo Lite tối đa 3 ảnh)</label>
+                <button id="btnClearBatchRefs" class="link-btn danger">Xóa hết ảnh ref</button>
+              </div>
+              <button id="btnPickBatchRefs" class="upload-dropzone compact">📎 Chọn 1 hoặc nhiều ảnh tham chiếu (nhân vật / bối cảnh)...</button>
+              <div id="batchRefChips" class="file-chips"></div>
+            </div>
+
             <div class="form-group">
               <div class="label-row">
-                <label id="batchPromptLabel">Danh sách Prompt (mỗi dòng 1 prompt)</label>
+                <label id="batchPromptLabel">Danh sách Prompt theo từng cảnh (mỗi dòng 1 cảnh — tự nhận số Scene nếu có)</label>
                 <button id="btnImportTxt" class="link-btn">📄 Import file TXT / CSV</button>
               </div>
-              <textarea id="batchPromptsInput" rows="4" placeholder="Dán danh sách prompt vào đây, mỗi dòng một prompt..."></textarea>
+              <textarea id="batchPromptsInput" rows="4" placeholder="VD:&#10;Scene 1: Ngôi nhà gỗ ven sông lúc bình minh...&#10;Scene 2: Cánh đồng hoa vàng gió thổi nhẹ..."></textarea>
             </div>
 
             <div class="action-bar">
@@ -440,7 +502,10 @@
           <div class="panel-card">
             <div class="label-row">
               <h3>Hàng đợi hiện tại</h3>
-              <span id="queueProgressText" class="muted-pill">0 / 0 hoàn tất</span>
+              <div class="btn-group">
+                <span id="batchActiveProjectTag" class="muted-pill hidden"></span>
+                <span id="queueProgressText" class="muted-pill">0 / 0 hoàn tất</span>
+              </div>
             </div>
             <div id="batchQueueList" class="queue-list">
               <div class="empty-state">Chưa có tác vụ nào trong hàng đợi.</div>
@@ -456,6 +521,10 @@
               <p class="subtitle" id="galleryPathHint"></p>
             </div>
             <div class="btn-group">
+              <select id="gallerySort" class="select-compact" style="width:auto;">
+                <option value="name">Sắp xếp: STT / Tên (A→Z)</option>
+                <option value="newest" selected>Sắp xếp: Mới nhất</option>
+              </select>
               <button id="btnRefreshGallery" class="btn btn-soft">↻ Làm mới</button>
               <button id="btnGalleryOpenDir" class="btn btn-soft">📂 Mở thư mục</button>
             </div>

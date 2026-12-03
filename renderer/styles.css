@@ -46,14 +46,15 @@ body {
 
 /* ==================== SIDEBAR ==================== */
 .sidebar {
-  width: 248px;
+  width: 256px;
   background: var(--surface);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  padding: 18px 14px;
-  gap: 18px;
+  padding: 14px 13px;
+  gap: 12px;
   flex-shrink: 0;
+  overflow-y: auto;
 }
 
 .brand {
@@ -163,15 +164,29 @@ body {
   color: #fff;
 }
 
-/* ACCOUNT WIDGET */
-.account-card {
+/* ACCOUNT & PROJECT WIDGETS */
+.account-card, .project-card {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 12px;
+  padding: 10px 11px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
+}
+.mini-actions { display: flex; align-items: center; gap: 8px; }
+.inline-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.scene-tag {
+  display: inline-block;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8da6ff;
+  background: rgba(91, 124, 255, 0.14);
+  border: 1px solid rgba(91, 124, 255, 0.28);
+  padding: 1px 7px;
+  border-radius: 5px;
+  margin-right: 6px;
 }
 .account-top {
   display: flex;

@@ -17,6 +17,10 @@ contextBridge.exposeInMainWorld('flowApi', {
   checkAppUpdate: () => ipcRenderer.invoke('check-app-update'),
   downloadAppUpdate: (opts) => ipcRenderer.invoke('download-app-update', opts),
 
+  // Projects (gom chung vào 1 dự án Flow)
+  listProjects: (profile) => ipcRenderer.invoke('project-list', profile),
+  createProject: (opts) => ipcRenderer.invoke('project-create', opts),
+
   // Generation
   generateImage: (opts) => ipcRenderer.invoke('generate-image', opts),
   generateVideo: (opts) => ipcRenderer.invoke('generate-video', opts),

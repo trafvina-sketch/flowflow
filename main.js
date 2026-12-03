@@ -5,6 +5,7 @@ const os = require('os');
 const https = require('https');
 const { spawn, execFile } = require('child_process');
 const pkg = require('./package.json');
+const { snapshotDir, renameGeneratedOutputs } = require('./lib/flow-helpers');
 
 let mainWindow = null;
 let activeChild = null;
@@ -19,6 +20,7 @@ function getDefaultConfig() {
     proxy: '',
     browserVisibility: 'auto',
     activeProfile: '',
+    activeProjectId: '',
   };
 }
 
@@ -488,11 +490,39 @@ ipcMain.handle('download-app-update', async (_e, { downloadUrl, assetName, relea
   }
 });
 
+async function fetchLatestProjectId(profile) {
+  const args = ['project', 'list', '--limit', '1', '--json'];
+  if (profile) args.push('--profile', profile);
+  const r = await runGflow(args, { streamLogs: false });
+  if (r.ok && r.json && Array.isArray(r.json.projects) && r.json.projects[0]) {
+    return r.json.projects[0].project_id || '';
+  }
+  return '';
+}
+
+ipcMain.handle('project-list', async (_e, profile) => {
+  const args = ['project', 'list', '--limit', '50', '--json'];
+  if (profile) args.push('--profile', profile);
+  const res = await runGflow(args, { streamLogs: false });
+  const projects = res.ok && res.json && Array.isArray(res.json.projects) ? res.json.projects : [];
+  return { ok: res.ok, projects };
+});
+
+ipcMain.handle('project-create', async (_e, opts = {}) => {
+  const args = ['project', 'create', '--json'];
+  if (opts.title && opts.title.trim()) args.push('--title', opts.title.trim());
+  if (opts.profile) args.push('--profile', opts.profile);
+  const res = await runGflow(args, { streamLogs: true, windowsHide: false, trackActive: true });
+  const projectId = res.json?.project_id || (res.ok ? await fetchLatestProjectId(opts.profile) : '');
+  return { ...res, projectId };
+});
+
 ipcMain.handle('generate-image', async (_e, opts) => {
   const cfg = loadConfig();
   const mode = opts.mode === 'i2i' ? 'i2i' : 't2i';
   const outDir = path.join(opts.outputDir || cfg.outputDir, 'images');
   fs.mkdirSync(outDir, { recursive: true });
+  const beforeMap = snapshotDir(outDir);
 
   const args = ['image', mode];
   if (mode === 'i2i' && Array.isArray(opts.refs)) {
@@ -508,13 +538,32 @@ ipcMain.handle('generate-image', async (_e, opts) => {
   const profile = opts.profile !== undefined ? opts.profile : cfg.activeProfile;
   if (profile) args.push('--profile', profile);
 
+  const projectId = (opts.projectId || '').trim();
+  if (projectId) {
+    args.push('--project', projectId);
+  } else if (opts.projectTitle && opts.projectTitle.trim()) {
+    args.push('--project-title', opts.projectTitle.trim());
+  }
+
   const vis = opts.browserVisibility || cfg.browserVisibility || 'auto';
   if (vis) args.push('--browser-visibility', vis);
 
   args.push('--json');
   args.push(opts.prompt);
 
-  return runGflow(args, { trackActive: true });
+  const res = await runGflow(args, { trackActive: true });
+  if (res.ok) {
+    const savedFiles = renameGeneratedOutputs(outDir, beforeMap, res.json, opts.filePrefix);
+    let resolvedProjectId = projectId || res.json?.project_id || '';
+    if (!resolvedProjectId) {
+      resolvedProjectId = await fetchLatestProjectId(profile);
+    }
+    if (savedFiles.length && opts.filePrefix) {
+      sendLog(`Đã lưu theo STT/Scene: ${savedFiles.map((f) => path.basename(f)).join(', ')}`, 'success');
+    }
+    return { ...res, projectId: resolvedProjectId, savedFiles };
+  }
+  return res;
 });
 
 ipcMain.handle('generate-video', async (_e, opts) => {
@@ -522,6 +571,7 @@ ipcMain.handle('generate-video', async (_e, opts) => {
   const mode = ['t2v', 'i2v', 'r2v'].includes(opts.mode) ? opts.mode : 't2v';
   const outDir = path.join(opts.outputDir || cfg.outputDir, 'videos');
   fs.mkdirSync(outDir, { recursive: true });
+  const beforeMap = snapshotDir(outDir);
 
   const args = ['video', mode];
 
@@ -551,13 +601,32 @@ ipcMain.handle('generate-video', async (_e, opts) => {
   const profile = opts.profile !== undefined ? opts.profile : cfg.activeProfile;
   if (profile) args.push('--profile', profile);
 
+  const projectId = (opts.projectId || '').trim();
+  if (projectId) {
+    args.push('--project', projectId);
+  } else if (opts.projectTitle && opts.projectTitle.trim()) {
+    args.push('--project-title', opts.projectTitle.trim());
+  }
+
   const vis = opts.browserVisibility || cfg.browserVisibility || 'auto';
   if (vis) args.push('--browser-visibility', vis);
 
   args.push('--json');
   args.push(opts.prompt);
 
-  return runGflow(args, { trackActive: true });
+  const res = await runGflow(args, { trackActive: true });
+  if (res.ok) {
+    const savedFiles = renameGeneratedOutputs(outDir, beforeMap, res.json, opts.filePrefix);
+    let resolvedProjectId = projectId || res.json?.project_id || '';
+    if (!resolvedProjectId) {
+      resolvedProjectId = await fetchLatestProjectId(profile);
+    }
+    if (savedFiles.length && opts.filePrefix) {
+      sendLog(`Đã lưu theo STT/Scene: ${savedFiles.map((f) => path.basename(f)).join(', ')}`, 'success');
+    }
+    return { ...res, projectId: resolvedProjectId, savedFiles };
+  }
+  return res;
 });
 
 ipcMain.handle('cancel-active', async () => {

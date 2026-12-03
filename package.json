@@ -1,6 +1,6 @@
 {
   "name": "flow-veo-studio",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "githubRepo": "trafvina-sketch/flowflow",
   "description": "Flow Veo Studio — Google Flow AI Image & Video Studio by Đường Thọ (gencpu.com / genpixo.com)",
   "author": "Đường Thọ <0934415387>",
@@ -20,6 +20,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "lib/**/*",
       "renderer/**/*",
       "package.json"
     ],

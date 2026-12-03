@@ -18,5 +18,7 @@
    - Sau khi đăng nhập xong:
      + Tab "Tạo Ảnh": Tạo ảnh T2I / I2I (không tốn credit).
      + Tab "Tạo Video": Tạo video T2V / I2V / R2V (chọn Veo 3.1 Lite hoặc Omni 1.2 Flash).
-     + Tab "Chạy Hàng Loạt": Tạo ảnh/video số lượng lớn từ danh sách prompt hoặc nhiều ảnh cùng lúc.
-     + Tab "Thư Viện": Xem riêng Kho Ảnh & Kho Video, tải số lượng lớn hoặc xóa file.
+     + Tab "Chạy Hàng Loạt": Tạo ảnh (T2I/I2I) và video (T2V/I2V/R2V) số lượng lớn;
+       tự động gom chung vào 1 dự án Flow duy nhất (không tạo rác nhiều dự án)
+       và tự đặt tên file kết quả theo STT / số Scene (Scene_001, Scene_002...).
+     + Tab "Thư Viện": Xem riêng Kho Ảnh & Kho Video, sắp xếp theo STT/Tên, tải số lượng lớn hoặc xóa file.

@@ -89,6 +89,9 @@ if (!window.flowApi) {
     checkAppUpdate: async () => ({ ok: false, configured: false }),
     downloadAppUpdate: async () => ({ ok: false }),
 
+    listProjects: (profile) => getJson('/api/projects' + (profile ? `?profile=${encodeURIComponent(profile)}` : '')),
+    createProject: (opts) => postJson('/api/projects/create', opts),
+
     generateImage: (opts) => postJson('/api/generate/image', opts),
     generateVideo: (opts) => postJson('/api/generate/video', opts),
     cancelActive: () => postJson('/api/cancel'),
