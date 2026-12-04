@@ -94,6 +94,7 @@ if (!window.flowApi) {
 
     generateImage: (opts) => postJson('/api/generate/image', opts),
     generateVideo: (opts) => postJson('/api/generate/video', opts),
+    runImageBatch: (opts) => postJson('/api/batch/images', opts),
     cancelActive: () => postJson('/api/cancel'),
 
     selectFiles: (opts) => pickBrowserFiles(opts),

@@ -3,7 +3,13 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn, execFile } = require('child_process');
-const { snapshotDir, renameGeneratedOutputs } = require('./lib/flow-helpers');
+const {
+  snapshotDir,
+  sanitizeFileStem,
+  extractProjectIdFromLogs,
+  renameGeneratedOutputs,
+  normalizeBatchRunOutputs,
+} = require('./lib/flow-helpers');
 
 const PORT = Number(process.env.PORT || 3838);
 const HOST = '127.0.0.1';
@@ -97,6 +103,7 @@ function runGflow(args, options = {}) {
       PYTHONIOENCODING: 'utf-8',
       FORCE_COLOR: '0',
       NO_COLOR: '1',
+      ...(options.extraEnv || {}),
     };
     const proxy = options.proxy !== undefined ? options.proxy : cfg.proxy;
     if (proxy && proxy.trim()) {
@@ -342,12 +349,84 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/projects/create' && req.method === 'POST') {
       const body = await readJsonBody(req);
+      const prevPid = await fetchLatestProjectId(body.profile);
       const args = ['project', 'create', '--json'];
       if (body.title && body.title.trim()) args.push('--title', body.title.trim());
       if (body.profile) args.push('--profile', body.profile);
       const r = await runGflow(args, { streamLogs: true, windowsHide: false, trackActive: true });
-      const projectId = r.json?.project_id || (r.ok ? await fetchLatestProjectId(body.profile) : '');
+      let projectId = r.json?.project_id || extractProjectIdFromLogs(r.stdout, r.stderr) || '';
+      if (!projectId) {
+        const afterPid = await fetchLatestProjectId(body.profile);
+        if (afterPid && afterPid !== prevPid) projectId = afterPid;
+      }
       return sendJson(res, 200, { ...r, projectId });
+    }
+
+    if (pathname === '/api/batch/images' && req.method === 'POST') {
+      const opts = await readJsonBody(req);
+      const cfg = loadConfig();
+      const outDir = path.join(opts.outputDir || cfg.outputDir, 'images');
+      fs.mkdirSync(outDir, { recursive: true });
+      const beforeMap = snapshotDir(outDir);
+
+      const profile = opts.profile !== undefined ? opts.profile : cfg.activeProfile;
+      const projectId = (opts.projectId || '').trim();
+      const prevPid = projectId ? '' : await fetchLatestProjectId(profile);
+      const runTag = `b${Date.now().toString(36)}`;
+
+      const taggedItems = (Array.isArray(opts.items) ? opts.items : []).map((it, idx) => {
+        const cleanPfx = sanitizeFileStem(it.filePrefix || `Scene_${String(idx + 1).padStart(3, '0')}`);
+        return { ...it, filePrefix: cleanPfx, runStem: `${runTag}_${String(idx + 1).padStart(3, '0')}_${cleanPfx}` };
+      });
+
+      const batchJson = {
+        output_dir: outDir,
+        prompts: taggedItems.map((it) => {
+          const row = {
+            text: it.prompt,
+            aspect_ratio: it.aspect || '9:16',
+            model: it.model || 'nano2',
+            count: Math.max(1, Math.min(4, Number(it.count) || 1)),
+            output_filename: it.runStem,
+          };
+          if (it.ref && it.ref.trim()) row.ref = it.ref.trim();
+          return row;
+        }),
+      };
+      if (projectId) batchJson.project = projectId;
+      if (profile) batchJson.profile = profile;
+
+      const tmpCfgPath = path.join(os.tmpdir(), `flow_veo_batch_${Date.now()}.json`);
+      fs.writeFileSync(tmpCfgPath, JSON.stringify(batchJson, null, 2), 'utf-8');
+
+      const delayMin = Math.max(1, Number(opts.delaySec) || 6);
+      const delayMax = delayMin + 4;
+      const vis = opts.browserVisibility || cfg.browserVisibility || 'headed';
+
+      const args = ['run', '--config', tmpCfgPath, '--output-dir', outDir, '--browser-visibility', vis, '--continue-on-error'];
+      if (projectId) args.push('--project', projectId);
+      if (profile) args.push('--profile', profile);
+
+      let r;
+      try {
+        r = await runGflow(args, {
+          trackActive: true,
+          windowsHide: vis === 'headless',
+          extraEnv: { GFLOW_CLI_JITTER_RANGE: `${delayMin}-${delayMax}` },
+        });
+      } finally {
+        try { fs.unlinkSync(tmpCfgPath); } catch (_err) {}
+      }
+
+      const results = normalizeBatchRunOutputs(outDir, beforeMap, taggedItems);
+      let resolvedProjectId = projectId || extractProjectIdFromLogs(r.stdout, r.stderr) || '';
+      if (!resolvedProjectId) {
+        const afterPid = await fetchLatestProjectId(profile);
+        if (afterPid && afterPid !== prevPid) resolvedProjectId = afterPid;
+      }
+      const combinedLogs = `${r.stdout || ''}\n${r.stderr || ''}`;
+      const wafDetected = /PUBLIC_ERROR_UNUSUAL_ACTIVITY|UNUSUAL_ACTIVITY/i.test(combinedLogs);
+      return sendJson(res, 200, { ...r, projectId: resolvedProjectId, results, wafDetected });
     }
 
     // Generation
@@ -370,23 +449,27 @@ const server = http.createServer(async (req, res) => {
       const profile = opts.profile !== undefined ? opts.profile : cfg.activeProfile;
       if (profile) args.push('--profile', profile);
       const projectId = (opts.projectId || '').trim();
+      const prevPid = projectId ? '' : await fetchLatestProjectId(profile);
       if (projectId) args.push('--project', projectId);
       else if (opts.projectTitle && opts.projectTitle.trim()) args.push('--project-title', opts.projectTitle.trim());
       const vis = opts.browserVisibility || cfg.browserVisibility || 'auto';
       if (vis) args.push('--browser-visibility', vis);
       args.push('--json', opts.prompt);
 
-      const r = await runGflow(args, { trackActive: true });
+      const r = await runGflow(args, { trackActive: true, windowsHide: vis === 'headless' });
+      let resolvedProjectId = projectId || r.json?.project_id || extractProjectIdFromLogs(r.stdout, r.stderr) || '';
+      if (!resolvedProjectId) {
+        const afterPid = await fetchLatestProjectId(profile);
+        if (afterPid && afterPid !== prevPid) resolvedProjectId = afterPid;
+      }
       if (r.ok) {
         const savedFiles = renameGeneratedOutputs(outDir, beforeMap, r.json, opts.filePrefix);
-        let resolvedProjectId = projectId || r.json?.project_id || '';
-        if (!resolvedProjectId) resolvedProjectId = await fetchLatestProjectId(profile);
         if (savedFiles.length && opts.filePrefix) {
           broadcastLog(`Đã lưu theo STT/Scene: ${savedFiles.map((f) => path.basename(f)).join(', ')}`, 'success');
         }
         return sendJson(res, 200, { ...r, projectId: resolvedProjectId, savedFiles });
       }
-      return sendJson(res, 200, r);
+      return sendJson(res, 200, { ...r, projectId: resolvedProjectId });
     }
 
     if (pathname === '/api/generate/video' && req.method === 'POST') {
@@ -418,23 +501,27 @@ const server = http.createServer(async (req, res) => {
       const profile = opts.profile !== undefined ? opts.profile : cfg.activeProfile;
       if (profile) args.push('--profile', profile);
       const projectId = (opts.projectId || '').trim();
+      const prevPid = projectId ? '' : await fetchLatestProjectId(profile);
       if (projectId) args.push('--project', projectId);
       else if (opts.projectTitle && opts.projectTitle.trim()) args.push('--project-title', opts.projectTitle.trim());
       const vis = opts.browserVisibility || cfg.browserVisibility || 'auto';
       if (vis) args.push('--browser-visibility', vis);
       args.push('--json', opts.prompt);
 
-      const r = await runGflow(args, { trackActive: true });
+      const r = await runGflow(args, { trackActive: true, windowsHide: vis === 'headless' });
+      let resolvedProjectId = projectId || r.json?.project_id || extractProjectIdFromLogs(r.stdout, r.stderr) || '';
+      if (!resolvedProjectId) {
+        const afterPid = await fetchLatestProjectId(profile);
+        if (afterPid && afterPid !== prevPid) resolvedProjectId = afterPid;
+      }
       if (r.ok) {
         const savedFiles = renameGeneratedOutputs(outDir, beforeMap, r.json, opts.filePrefix);
-        let resolvedProjectId = projectId || r.json?.project_id || '';
-        if (!resolvedProjectId) resolvedProjectId = await fetchLatestProjectId(profile);
         if (savedFiles.length && opts.filePrefix) {
           broadcastLog(`Đã lưu theo STT/Scene: ${savedFiles.map((f) => path.basename(f)).join(', ')}`, 'success');
         }
         return sendJson(res, 200, { ...r, projectId: resolvedProjectId, savedFiles });
       }
-      return sendJson(res, 200, r);
+      return sendJson(res, 200, { ...r, projectId: resolvedProjectId });
     }
 
     if (pathname === '/api/cancel' && req.method === 'POST') {

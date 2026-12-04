@@ -436,8 +436,8 @@
             <!-- Shared Project + Scene/STT Naming -->
             <div class="grid-4">
               <div class="form-group">
-                <label>📁 Tên dự án gom chung trên Flow</label>
-                <input type="text" id="batchProjectTitle" placeholder="VD: Phim_Lang_Que_01 (gom tất cả vào 1 chỗ)" />
+                <label>📁 Tên dự án gom chung (để trống = dùng dự án bên trái)</label>
+                <input type="text" id="batchProjectTitle" placeholder="VD: Phim_Lang_Que_01" />
               </div>
               <div class="form-group">
                 <label>🏷️ Tiền tố tên file xuất</label>
@@ -457,8 +457,25 @@
                     <option value="5">x5</option>
                     <option value="10">x10</option>
                   </select>
-                  <input type="number" id="batchDelay" value="3" min="0" max="120" title="Nghỉ giữa các lệnh (giây)" />
+                  <input type="number" id="batchDelay" value="8" min="0" max="120" title="Nghỉ giữa các lệnh (giây)" />
                 </div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="form-group">
+                <label>🛡️ Chế độ trình duyệt SLL (chống chặn Unusual Activity)</label>
+                <select id="batchBrowserVis">
+                  <option value="headed" selected>Chrome hiện cửa sổ — Chống chặn WAF tốt nhất (Khuyên dùng)</option>
+                  <option value="auto">Chạy ẩn tự động (Auto — tự chuyển Chrome thật nếu bị chặn)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label>⚡ Tối ưu chạy Ảnh SLL</label>
+                <select id="batchRunStrategy">
+                  <option value="single-session" selected>Chung 1 phiên Chrome + 1 Dự án (Nhanh &amp; ít bị chặn nhất)</option>
+                  <option value="per-item">Chạy lẻ từng lệnh (Cập nhật trạng thái từng dòng)</option>
+                </select>
               </div>
             </div>
 

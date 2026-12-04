@@ -651,11 +651,12 @@ $('btnGenImage').addEventListener('click', async () => {
   stopStageLoading();
   setBusy(false);
 
+  if (!payload.projectId && res.projectId) {
+    state.config = await window.flowApi.saveConfig({ activeProjectId: res.projectId });
+    await refreshProjects(res.projectId);
+  }
+
   if (res.ok) {
-    if (!payload.projectId && res.projectId) {
-      state.config = await window.flowApi.saveConfig({ activeProjectId: res.projectId });
-      await refreshProjects(res.projectId);
-    }
     setStatus('Tạo ảnh thành công!');
     showToast('Tạo ảnh thành công!', 'success');
     await showLatestPreview('image', res.savedFiles?.[0]);
@@ -730,11 +731,12 @@ $('btnGenVideo').addEventListener('click', async () => {
   stopStageLoading();
   setBusy(false);
 
+  if (!payload.projectId && res.projectId) {
+    state.config = await window.flowApi.saveConfig({ activeProjectId: res.projectId });
+    await refreshProjects(res.projectId);
+  }
+
   if (res.ok) {
-    if (!payload.projectId && res.projectId) {
-      state.config = await window.flowApi.saveConfig({ activeProjectId: res.projectId });
-      await refreshProjects(res.projectId);
-    }
     setStatus('Tạo video thành công!');
     showToast('Tạo video thành công!', 'success');
     await showLatestPreview('video', res.savedFiles?.[0]);
@@ -1113,23 +1115,159 @@ $('btnStartBatch').addEventListener('click', async () => {
   $('btnStartBatch').classList.add('hidden');
   $('btnStopBatch').classList.remove('hidden');
 
-  const delaySec = Math.max(0, Number($('batchDelay').value) || 0);
+  const delaySec = Math.max(0, Number($('batchDelay').value) || 8);
+  const batchVis = $('batchBrowserVis')?.value || 'headed';
+  const batchStrategy = $('batchRunStrategy')?.value || 'single-session';
+  const profile = $('globalProfileSelect').value || '';
 
-  // Gom toàn bộ hàng đợi vào 1 DỰ ÁN DUY NHẤT trên Google Flow (tránh tạo rác nhiều dự án)
+  // =========================================================================
+  // BƯỚC 1: KHÓA CỨNG 1 DỰ ÁN DUY NHẤT TRƯỚC KHI CHẠY (KHÔNG BAO GIỜ TẠO RÁC)
+  // =========================================================================
+  await refreshProjects();
   const customBatchTitle = $('batchProjectTitle')?.value.trim() || '';
-  let sharedProjectId = customBatchTitle ? '' : ($('globalProjectSelect')?.value || '');
-  const sharedTitle = customBatchTitle || defaultSessionProjectTitle();
+  let sharedProjectId = '';
+  let sharedTitle = '';
 
-  const tagEl = $('batchActiveProjectTag');
-  if (tagEl) {
-    tagEl.classList.remove('hidden');
-    if (sharedProjectId) {
-      const existing = state.projects.find((p) => p.project_id === sharedProjectId);
-      tagEl.textContent = `📁 Chung 1 dự án: ${existing?.title || sharedProjectId.slice(0, 8)}`;
+  if (customBatchTitle) {
+    // Nếu tên dự án này ĐÃ TỒN TẠI trên Flow -> DÙNG LẠI LUÔN (tránh tạo trùng t0, t0, t0!)
+    const matchByTitle = state.projects.find(
+      (p) => (p.title || '').trim().toLowerCase() === customBatchTitle.toLowerCase()
+    );
+    if (matchByTitle) {
+      sharedProjectId = matchByTitle.project_id;
+      sharedTitle = matchByTitle.title || customBatchTitle;
+      state.config = await window.flowApi.saveConfig({ activeProjectId: sharedProjectId });
+      await refreshProjects(sharedProjectId);
+      if ($('batchProjectTitle')) $('batchProjectTitle').value = '';
     } else {
-      tagEl.textContent = `📁 Tự gom vào 1 dự án: ${sharedTitle}`;
+      sharedTitle = customBatchTitle;
+    }
+  } else {
+    sharedProjectId = $('globalProjectSelect')?.value || '';
+    if (sharedProjectId) {
+      const found = state.projects.find((p) => p.project_id === sharedProjectId);
+      sharedTitle = found?.title || sharedProjectId.slice(0, 8);
+    } else {
+      sharedTitle = defaultSessionProjectTitle();
     }
   }
+
+  const tagEl = $('batchActiveProjectTag');
+  if (!sharedProjectId) {
+    // Tạo ĐÚNG 1 DỰ ÁN DUY NHẤT trước khi chạy cảnh đầu tiên -> 100% không tạo thêm dự án rác kể cả khi lỗi/retry!
+    setStatus(`Đang tạo 1 dự án chung "${sharedTitle}" trên Google Flow...`, true);
+    if (tagEl) {
+      tagEl.classList.remove('hidden');
+      tagEl.textContent = `📁 Đang tạo 1 dự án chung: ${sharedTitle}...`;
+    }
+    const created = await window.flowApi.createProject({ title: sharedTitle, profile });
+    setBusy(false);
+    if (created.projectId) {
+      sharedProjectId = created.projectId;
+      state.config = await window.flowApi.saveConfig({ activeProjectId: sharedProjectId });
+      await refreshProjects(sharedProjectId);
+      if ($('batchProjectTitle')) $('batchProjectTitle').value = '';
+    } else {
+      state.batchRunning = false;
+      $('btnStartBatch').classList.remove('hidden');
+      $('btnStopBatch').classList.add('hidden');
+      const errMsg = extractErrorDetail(created);
+      setStatus(`Không tạo được dự án chung: ${errMsg}`, false);
+      showToast(`Chưa tạo được dự án chung (${errMsg}). Hãy kiểm tra đăng nhập hoặc chọn 1 dự án có sẵn ở thanh bên.`, 'error');
+      return;
+    }
+  }
+
+  if (tagEl) {
+    tagEl.classList.remove('hidden');
+    tagEl.textContent = `📁 Khóa cứng 1 dự án: ${sharedTitle}`;
+  }
+
+  // =========================================================================
+  // BƯỚC 2: CHẠY ẢNH SLL CHUNG 1 PHIÊN CHROME (gflow run) — NHANH & CHỐNG WAF
+  // =========================================================================
+  const allSingleSessionImageEligible =
+    batchStrategy === 'single-session' &&
+    window.flowApi.runImageBatch &&
+    pending.length >= 2 &&
+    pending.every(
+      (q) =>
+        q.payload.kind === 'image' &&
+        (q.payload.mode === 't2i' || (q.payload.mode === 'i2i' && (q.payload.refs?.length || 0) === 1))
+    );
+
+  if (allSingleSessionImageEligible) {
+    const CHUNK_SIZE = 50;
+    let totalOk = 0;
+    let totalFail = 0;
+    let anyWaf = false;
+
+    for (let start = 0; start < pending.length; start += CHUNK_SIZE) {
+      if (state.batchStopRequested) break;
+      const chunk = pending.slice(start, start + CHUNK_SIZE);
+      chunk.forEach((it) => {
+        it.status = 'running';
+        it.note = 'Đang chạy chung 1 phiên Chrome...';
+      });
+      renderQueue();
+      setStatus(`Đang chạy ${chunk.length} ảnh trong 1 phiên Chrome (dự án: ${sharedTitle})...`, true);
+
+      const batchItems = chunk.map((it) => ({
+        id: it.id,
+        prompt: it.payload.prompt,
+        model: it.payload.model,
+        aspect: it.payload.aspect,
+        count: it.payload.count || 1,
+        ref: it.payload.mode === 'i2i' && it.payload.refs?.[0] ? it.payload.refs[0] : '',
+        filePrefix: it.payload.filePrefix,
+      }));
+
+      const res = await window.flowApi.runImageBatch({
+        items: batchItems,
+        projectId: sharedProjectId,
+        profile,
+        browserVisibility: batchVis,
+        delaySec,
+      });
+      setBusy(false);
+
+      if (res.wafDetected) anyWaf = true;
+      const resultMap = new Map((res.results || []).map((r) => [r.id, r]));
+      for (const it of chunk) {
+        const r = resultMap.get(it.id);
+        if (r && r.ok) {
+          it.status = 'done';
+          it.note = `Lưu: ${r.savedFiles.map(basename).join(', ')}`;
+          totalOk++;
+        } else {
+          it.status = 'error';
+          it.note = res.wafDetected
+            ? 'Google tạm chặn Unusual Activity — hãy thử lại sau hoặc bật Chrome hiện cửa sổ'
+            : extractErrorDetail(res).slice(0, 80);
+          totalFail++;
+        }
+      }
+      renderQueue();
+      if (res.wafDetected && totalOk === 0) break;
+    }
+
+    state.batchRunning = false;
+    $('btnStartBatch').classList.remove('hidden');
+    $('btnStopBatch').classList.add('hidden');
+    await refreshProjects(sharedProjectId);
+    setStatus(`Xong Ảnh SLL: ${totalOk} thành công, ${totalFail} lỗi (chung 1 dự án: ${sharedTitle})`, false);
+    if (anyWaf && totalFail > 0) {
+      showToast(`Hoàn tất ${totalOk} ảnh, ${totalFail} ảnh bị Google báo Unusual Activity. Hãy chờ 10–30 phút rồi bấm "Chạy lại mục lỗi".`, 'error');
+    } else {
+      showToast(`Hoàn tất ${totalOk}/${pending.length} ảnh trong chung 1 dự án "${sharedTitle}"!`, 'success');
+    }
+    return;
+  }
+
+  // =========================================================================
+  // BƯỚC 3: CHẠY TUẦN TỰ (VIDEO T2V/I2V/R2V, ẢNH I2I NHIỀU REF, HOẶC CHẾ ĐỘ LẺ)
+  // =========================================================================
+  let consecutiveWaf = 0;
 
   for (let i = 0; i < state.queue.length; i++) {
     const item = state.queue[i];
@@ -1143,46 +1281,78 @@ $('btnStartBatch').addEventListener('click', async () => {
     const runPayload = {
       ...item.payload,
       projectId: sharedProjectId,
-      projectTitle: sharedProjectId ? '' : sharedTitle,
+      projectTitle: '',
+      browserVisibility: batchVis,
     };
 
-    setStatus(`Đang chạy #${i + 1}/${state.queue.length} (${runPayload.filePrefix || 'Scene'})...`, true);
-    const res =
+    setStatus(`Đang chạy #${i + 1}/${state.queue.length} (${runPayload.filePrefix || 'Scene'}) — dự án: ${sharedTitle}...`, true);
+    let res =
       runPayload.kind === 'image'
         ? await window.flowApi.generateImage(runPayload)
         : await window.flowApi.generateVideo(runPayload);
+
+    // Nếu chạy ẩn (auto) mà bị Unusual Activity -> tự động chờ 8s và thử lại 1 lần bằng Chrome thật (headed)
+    const errText1 = `${res.stderr || ''}\n${extractErrorDetail(res)}`;
+    if (!res.ok && !state.batchStopRequested && batchVis !== 'headed' && /PUBLIC_ERROR_UNUSUAL_ACTIVITY|UNUSUAL_ACTIVITY/i.test(errText1)) {
+      item.note = 'Bị chặn chạy ẩn — đang tự thử lại bằng Chrome hiện cửa sổ...';
+      renderQueue();
+      setStatus(`Bị Unusual Activity, tự chuyển Chrome hiện cửa sổ sau 8s (#${i + 1})...`, true);
+      await new Promise((r) => setTimeout(r, 8000));
+      if (!state.batchStopRequested) {
+        const headedPayload = { ...runPayload, browserVisibility: 'headed' };
+        res =
+          headedPayload.kind === 'image'
+            ? await window.flowApi.generateImage(headedPayload)
+            : await window.flowApi.generateVideo(headedPayload);
+      }
+    }
+
     setBusy(false);
 
     if (res.ok) {
+      consecutiveWaf = 0;
       item.status = 'done';
       if (res.savedFiles && res.savedFiles.length) {
         item.note = `Lưu: ${res.savedFiles.map(basename).join(', ')}`;
       } else {
         item.note = 'Thành công';
       }
-      // Sau cảnh đầu tiên thành công -> khóa cứng projectId để mọi cảnh sau (#2..#N) vào CHUNG 1 dự án!
-      if (!sharedProjectId && res.projectId) {
-        sharedProjectId = res.projectId;
-        state.config = await window.flowApi.saveConfig({ activeProjectId: sharedProjectId });
-        await refreshProjects(sharedProjectId);
-        if (tagEl) tagEl.textContent = `📁 Đã khóa chung 1 dự án: ${sharedTitle}`;
-      }
     } else {
       item.status = 'error';
-      item.note = extractErrorDetail(res).slice(0, 80);
+      const detail = extractErrorDetail(res);
+      item.note = detail.slice(0, 90);
+      if (/PUBLIC_ERROR_UNUSUAL_ACTIVITY|UNUSUAL_ACTIVITY/i.test(`${res.stderr || ''}\n${detail}`)) {
+        consecutiveWaf++;
+      } else {
+        consecutiveWaf = 0;
+      }
     }
     renderQueue();
 
-    if (!state.batchStopRequested && delaySec > 0 && i < state.queue.length - 1) {
-      await new Promise((r) => setTimeout(r, delaySec * 1000));
+    // Circuit Breaker: nếu bị Unusual Activity 2 lần liên tiếp -> TỰ DỪNG để tránh spam & giữ nguyên các mục còn lại ở "Chờ chạy"
+    if (consecutiveWaf >= 2) {
+      setStatus('Đã tự dừng hàng đợi vì Google báo Unusual Activity 2 lần liên tiếp', false);
+      showToast(
+        'Google Flow đang tạm chặn Unusual Activity! Hàng đợi đã tự dừng (không spam thêm). Hãy chờ 15–30 phút hoặc đổi tài khoản khác rồi chạy tiếp.',
+        'error'
+      );
+      break;
+    }
+
+    if (!state.batchStopRequested && i < state.queue.length - 1) {
+      const waitMs = (delaySec + Math.random() * 4) * 1000;
+      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
     }
   }
 
   state.batchRunning = false;
   $('btnStartBatch').classList.remove('hidden');
   $('btnStopBatch').classList.add('hidden');
-  setStatus('Đã chạy xong hàng đợi', false);
-  showToast('Hoàn tất chạy Hàng Loạt (đã gom chung 1 dự án Flow)!', 'success');
+  await refreshProjects(sharedProjectId);
+  if (consecutiveWaf < 2) {
+    setStatus('Đã chạy xong hàng đợi', false);
+    showToast(`Hoàn tất chạy Hàng Loạt (chung 1 dự án: ${sharedTitle})!`, 'success');
+  }
 });
 
 $('btnStopBatch').addEventListener('click', async () => {

@@ -5,7 +5,13 @@ const os = require('os');
 const https = require('https');
 const { spawn, execFile } = require('child_process');
 const pkg = require('./package.json');
-const { snapshotDir, renameGeneratedOutputs } = require('./lib/flow-helpers');
+const {
+  snapshotDir,
+  sanitizeFileStem,
+  extractProjectIdFromLogs,
+  renameGeneratedOutputs,
+  normalizeBatchRunOutputs,
+} = require('./lib/flow-helpers');
 
 let mainWindow = null;
 let activeChild = null;
@@ -88,6 +94,7 @@ function runGflow(args, options = {}) {
       PYTHONIOENCODING: 'utf-8',
       FORCE_COLOR: '0',
       NO_COLOR: '1',
+      ...(options.extraEnv || {}),
     };
     const proxy = options.proxy !== undefined ? options.proxy : cfg.proxy;
     if (proxy && proxy.trim()) {
@@ -509,12 +516,90 @@ ipcMain.handle('project-list', async (_e, profile) => {
 });
 
 ipcMain.handle('project-create', async (_e, opts = {}) => {
+  const prevPid = await fetchLatestProjectId(opts.profile);
   const args = ['project', 'create', '--json'];
   if (opts.title && opts.title.trim()) args.push('--title', opts.title.trim());
   if (opts.profile) args.push('--profile', opts.profile);
   const res = await runGflow(args, { streamLogs: true, windowsHide: false, trackActive: true });
-  const projectId = res.json?.project_id || (res.ok ? await fetchLatestProjectId(opts.profile) : '');
+  let projectId = res.json?.project_id || extractProjectIdFromLogs(res.stdout, res.stderr) || '';
+  if (!projectId) {
+    const afterPid = await fetchLatestProjectId(opts.profile);
+    if (afterPid && afterPid !== prevPid) projectId = afterPid;
+  }
   return { ...res, projectId };
+});
+
+ipcMain.handle('run-image-batch', async (_e, opts = {}) => {
+  const cfg = loadConfig();
+  const outDir = path.join(opts.outputDir || cfg.outputDir, 'images');
+  fs.mkdirSync(outDir, { recursive: true });
+  const beforeMap = snapshotDir(outDir);
+
+  const profile = opts.profile !== undefined ? opts.profile : cfg.activeProfile;
+  const projectId = (opts.projectId || '').trim();
+  const prevPid = projectId ? '' : await fetchLatestProjectId(profile);
+  const runTag = `b${Date.now().toString(36)}`;
+
+  const taggedItems = (Array.isArray(opts.items) ? opts.items : []).map((it, idx) => {
+    const cleanPfx = sanitizeFileStem(it.filePrefix || `Scene_${String(idx + 1).padStart(3, '0')}`);
+    return {
+      ...it,
+      filePrefix: cleanPfx,
+      runStem: `${runTag}_${String(idx + 1).padStart(3, '0')}_${cleanPfx}`,
+    };
+  });
+
+  const batchJson = {
+    output_dir: outDir,
+    prompts: taggedItems.map((it) => {
+      const row = {
+        text: it.prompt,
+        aspect_ratio: it.aspect || '9:16',
+        model: it.model || 'nano2',
+        count: Math.max(1, Math.min(4, Number(it.count) || 1)),
+        output_filename: it.runStem,
+      };
+      if (it.ref && it.ref.trim()) row.ref = it.ref.trim();
+      return row;
+    }),
+  };
+  if (projectId) batchJson.project = projectId;
+  if (profile) batchJson.profile = profile;
+
+  const tmpCfgPath = path.join(os.tmpdir(), `flow_veo_batch_${Date.now()}.json`);
+  fs.writeFileSync(tmpCfgPath, JSON.stringify(batchJson, null, 2), 'utf-8');
+
+  const delayMin = Math.max(1, Number(opts.delaySec) || 6);
+  const delayMax = delayMin + 4;
+  const vis = opts.browserVisibility || cfg.browserVisibility || 'headed';
+
+  const args = ['run', '--config', tmpCfgPath, '--output-dir', outDir, '--browser-visibility', vis, '--continue-on-error'];
+  if (projectId) args.push('--project', projectId);
+  if (profile) args.push('--profile', profile);
+
+  let res;
+  try {
+    res = await runGflow(args, {
+      trackActive: true,
+      windowsHide: vis === 'headless',
+      extraEnv: { GFLOW_CLI_JITTER_RANGE: `${delayMin}-${delayMax}` },
+    });
+  } finally {
+    try { fs.unlinkSync(tmpCfgPath); } catch (_err) {}
+  }
+
+  const results = normalizeBatchRunOutputs(outDir, beforeMap, taggedItems);
+  let resolvedProjectId = projectId || extractProjectIdFromLogs(res.stdout, res.stderr) || '';
+  if (!resolvedProjectId) {
+    const afterPid = await fetchLatestProjectId(profile);
+    if (afterPid && afterPid !== prevPid) resolvedProjectId = afterPid;
+  }
+  const combinedLogs = `${res.stdout || ''}\n${res.stderr || ''}`;
+  const wafDetected = /PUBLIC_ERROR_UNUSUAL_ACTIVITY|UNUSUAL_ACTIVITY/i.test(combinedLogs);
+
+  const okCount = results.filter((r) => r.ok).length;
+  sendLog(`Hoàn tất phiên SLL chung 1 Chrome: ${okCount}/${results.length} ảnh thành công.`, okCount > 0 ? 'success' : 'error');
+  return { ...res, projectId: resolvedProjectId, results, wafDetected };
 });
 
 ipcMain.handle('generate-image', async (_e, opts) => {
@@ -539,6 +624,7 @@ ipcMain.handle('generate-image', async (_e, opts) => {
   if (profile) args.push('--profile', profile);
 
   const projectId = (opts.projectId || '').trim();
+  const prevPid = projectId ? '' : await fetchLatestProjectId(profile);
   if (projectId) {
     args.push('--project', projectId);
   } else if (opts.projectTitle && opts.projectTitle.trim()) {
@@ -551,19 +637,20 @@ ipcMain.handle('generate-image', async (_e, opts) => {
   args.push('--json');
   args.push(opts.prompt);
 
-  const res = await runGflow(args, { trackActive: true });
+  const res = await runGflow(args, { trackActive: true, windowsHide: vis === 'headless' });
+  let resolvedProjectId = projectId || res.json?.project_id || extractProjectIdFromLogs(res.stdout, res.stderr) || '';
+  if (!resolvedProjectId) {
+    const afterPid = await fetchLatestProjectId(profile);
+    if (afterPid && afterPid !== prevPid) resolvedProjectId = afterPid;
+  }
   if (res.ok) {
     const savedFiles = renameGeneratedOutputs(outDir, beforeMap, res.json, opts.filePrefix);
-    let resolvedProjectId = projectId || res.json?.project_id || '';
-    if (!resolvedProjectId) {
-      resolvedProjectId = await fetchLatestProjectId(profile);
-    }
     if (savedFiles.length && opts.filePrefix) {
       sendLog(`Đã lưu theo STT/Scene: ${savedFiles.map((f) => path.basename(f)).join(', ')}`, 'success');
     }
     return { ...res, projectId: resolvedProjectId, savedFiles };
   }
-  return res;
+  return { ...res, projectId: resolvedProjectId };
 });
 
 ipcMain.handle('generate-video', async (_e, opts) => {
@@ -602,6 +689,7 @@ ipcMain.handle('generate-video', async (_e, opts) => {
   if (profile) args.push('--profile', profile);
 
   const projectId = (opts.projectId || '').trim();
+  const prevPid = projectId ? '' : await fetchLatestProjectId(profile);
   if (projectId) {
     args.push('--project', projectId);
   } else if (opts.projectTitle && opts.projectTitle.trim()) {
@@ -614,19 +702,20 @@ ipcMain.handle('generate-video', async (_e, opts) => {
   args.push('--json');
   args.push(opts.prompt);
 
-  const res = await runGflow(args, { trackActive: true });
+  const res = await runGflow(args, { trackActive: true, windowsHide: vis === 'headless' });
+  let resolvedProjectId = projectId || res.json?.project_id || extractProjectIdFromLogs(res.stdout, res.stderr) || '';
+  if (!resolvedProjectId) {
+    const afterPid = await fetchLatestProjectId(profile);
+    if (afterPid && afterPid !== prevPid) resolvedProjectId = afterPid;
+  }
   if (res.ok) {
     const savedFiles = renameGeneratedOutputs(outDir, beforeMap, res.json, opts.filePrefix);
-    let resolvedProjectId = projectId || res.json?.project_id || '';
-    if (!resolvedProjectId) {
-      resolvedProjectId = await fetchLatestProjectId(profile);
-    }
     if (savedFiles.length && opts.filePrefix) {
       sendLog(`Đã lưu theo STT/Scene: ${savedFiles.map((f) => path.basename(f)).join(', ')}`, 'success');
     }
     return { ...res, projectId: resolvedProjectId, savedFiles };
   }
-  return res;
+  return { ...res, projectId: resolvedProjectId };
 });
 
 ipcMain.handle('cancel-active', async () => {

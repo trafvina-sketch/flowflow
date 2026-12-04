@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('flowApi', {
   // Generation
   generateImage: (opts) => ipcRenderer.invoke('generate-image', opts),
   generateVideo: (opts) => ipcRenderer.invoke('generate-video', opts),
+  runImageBatch: (opts) => ipcRenderer.invoke('run-image-batch', opts),
   cancelActive: () => ipcRenderer.invoke('cancel-active'),
 
   // Files & Gallery

@@ -1,15 +1,15 @@
-## 🚀 Bản cập nhật v1.1.0 — Flow Veo Studio
+## 🚀 Bản cập nhật v1.2.0 — Sửa triệt để tạo dự án rác & Chống chặn Unusual Activity
 
-### Tính năng mới & Sửa lỗi
-1. **Gom chung 1 Dự án duy nhất trên Google Flow (không còn tạo rác mỗi cảnh 1 dự án):**
-   - Thêm mục **📁 Dự án Flow chung** ngay trên thanh bên (chọn dự án có sẵn, bấm **+ Mới** để tạo 1 dự án mới, hoặc để **✨ Tự gom chung 1 dự án**).
-   - Khi chạy SLL, tất cả các cảnh (#1, #2, #3...) tự động lưu chung vào **1 dự án duy nhất** trên Google Flow.
-2. **Tự động đặt tên file kết quả theo STT / số Scene:**
-   - Tạo ảnh SLL và video T2V / I2V / R2V SLL tự động xuất tên file gọn gàng theo STT / số Scene (VD: `Scene_001.jpg`, `Scene_002.jpg` → `Scene_001.mp4`, `Scene_002.mp4`), tự giữ khớp 1-1 tên ảnh đầu vào khi chạy I2V SLL.
-   - Hỗ trợ tùy chỉnh **Tiền tố tên file** & **STT bắt đầu**, kèm chế độ sắp xếp **STT / Tên (A→Z)** trong Thư Viện.
-3. **Bổ sung Tạo Video SLL Reference-to-Video (R2V) & Ảnh I2I SLL:**
-   - Chọn 1–7 ảnh tham chiếu nhân vật/bối cảnh dùng chung cho cả loạt scene prompt trong tab **Chạy Hàng Loạt** (Omni 1.2 Flash tối đa 7 ảnh, Veo 3.1 Lite tối đa 3 ảnh).
-   - Bổ sung chọn **Thời lượng (giây)** và **Độ phân giải (360p/720p)** ngay trong Chạy Hàng Loạt.
+### Đã sửa lỗi & Tối ưu quan trọng
+1. **Khóa cứng 1 Dự án duy nhất TRƯỚC khi chạy SLL (100% không còn tạo nhiều tab/dự án trống rác):**
+   - Trước khi chạy cảnh đầu tiên, phần mềm tự kiểm tra tên dự án đã tồn tại chưa — nếu đã có (VD `t0`) sẽ **tự dùng lại luôn**, nếu chưa có chỉ tạo **đúng 1 lần duy nhất** rồi khóa cứng `--project <id>` cho toàn bộ hàng đợi và mọi lần chạy lại (kể cả khi cảnh bị lỗi).
+   - Tự bắt `project_id` từ log kể cả khi lệnh bị lỗi, không bao giờ để rò dự án trống.
+2. **Chạy Ảnh SLL trong 1 phiên Chrome duy nhất (`gflow run`) — Nhanh hơn 3–5 lần & Giảm hẳn lỗi `PUBLIC_ERROR_UNUSUAL_ACTIVITY`:**
+   - Thay vì đóng/mở mới Chrome 20 lần liên tiếp (dễ bị Google WAF đánh dấu bất thường), toàn bộ ảnh SLL giờ chạy liền mạch trong **1 cửa sổ Chrome duy nhất + 1 dự án duy nhất** kèm khoảng nghỉ ngẫu nhiên tự nhiên.
+   - Mặc định chế độ **Chrome hiện cửa sổ (`headed`)** cho SLL để tăng độ tin cậy reCAPTCHA với Google.
+3. **Cơ chế tự bảo vệ khi gặp `PUBLIC_ERROR_UNUSUAL_ACTIVITY`:**
+   - Nếu đang chạy ẩn (`auto`) mà bị chặn, tự động nghỉ 8s rồi thử lại 1 lần bằng Chrome thật (`headed`).
+   - Nếu bị chặn 2 lần liên tiếp, hàng đợi **tự dừng thông minh** (giữ nguyên các cảnh còn lại ở trạng thái `Chờ chạy`, không spam tiếp gây lỗi hàng loạt).
 
 ---
 **Hỗ trợ:** Đường Thọ — Zalo/SĐT **0934 415 387** • [gencpu.com](https://gencpu.com) • [genpixo.com](https://genpixo.com)
