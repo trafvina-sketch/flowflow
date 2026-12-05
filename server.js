@@ -454,7 +454,7 @@ const server = http.createServer(async (req, res) => {
       else if (opts.projectTitle && opts.projectTitle.trim()) args.push('--project-title', opts.projectTitle.trim());
       const vis = opts.browserVisibility || cfg.browserVisibility || 'auto';
       if (vis) args.push('--browser-visibility', vis);
-      args.push('--json', opts.prompt);
+      args.push('--json', '--', opts.prompt);
 
       const r = await runGflow(args, { trackActive: true, windowsHide: vis === 'headless' });
       let resolvedProjectId = projectId || r.json?.project_id || extractProjectIdFromLogs(r.stdout, r.stderr) || '';
@@ -506,7 +506,7 @@ const server = http.createServer(async (req, res) => {
       else if (opts.projectTitle && opts.projectTitle.trim()) args.push('--project-title', opts.projectTitle.trim());
       const vis = opts.browserVisibility || cfg.browserVisibility || 'auto';
       if (vis) args.push('--browser-visibility', vis);
-      args.push('--json', opts.prompt);
+      args.push('--json', '--', opts.prompt);
 
       const r = await runGflow(args, { trackActive: true, windowsHide: vis === 'headless' });
       let resolvedProjectId = projectId || r.json?.project_id || extractProjectIdFromLogs(r.stdout, r.stderr) || '';

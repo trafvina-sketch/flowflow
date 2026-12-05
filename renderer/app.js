@@ -77,10 +77,15 @@ function buildSceneFilePrefix(stt, prefix, prompt, sourceImagePath, repeatIdx = 
 function extractErrorDetail(res) {
   if (res?.json?.error?.detail) return res.json.error.detail;
   if (res?.json?.error?.title) return res.json.error.title;
-  if (res?.stderr) {
-    const m = res.stderr.match(/"detail":\s*"([^"]+)"/);
-    if (m) return m[1];
-  }
+  const combined = `${res?.stderr || ''}\n${res?.stdout || ''}`;
+  const m = combined.match(/"detail":\s*"([^"]+)"/);
+  if (m) return m[1];
+  const errLine = combined
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('{') && /error|timeout|exception|failed|refused|no such option/i.test(l))
+    .pop();
+  if (errLine) return errLine.slice(0, 180);
   return `Mã lỗi ${res?.code ?? '?'}`;
 }
 
@@ -317,6 +322,13 @@ async function loadInit() {
       if (!env.hasChrome) {
         $('setupBannerText').textContent = 'Máy cần cài Google Chrome và lõi gflow-cli. Bấm nút bên phải để tự động cài lõi.';
       }
+    } else if (env.needsCoreUpgrade) {
+      $('setupBanner').classList.remove('hidden');
+      if ($('setupBannerTitle')) {
+        $('setupBannerTitle').textContent = `⚠️ Cần nâng cấp lõi Google Flow (hiện tại v${env.gflowVersion} → v${env.minGflowVersion}+)`;
+      }
+      $('setupBannerText').textContent = 'Google Flow vừa thay đổi giao diện Tạo Ảnh (04/12). Bấm nút bên phải để nâng cấp lõi sửa lỗi Tạo Ảnh Text-to-Image trong ~1 phút.';
+      $('btnInstallEngine').textContent = '⚡ Nâng cấp lõi ngay';
     }
   }
   await refreshProfiles();
@@ -672,7 +684,23 @@ $('btnGenImage').addEventListener('click', async () => {
   if (!payload) return;
   setStatus('Đang tạo ảnh trên Google Flow...', true);
   startStageLoading('imgPreviewStage', 'Đang tạo ảnh AI...');
-  const res = await window.flowApi.generateImage(payload);
+  let res = await window.flowApi.generateImage(payload);
+
+  // Nếu chạy ẩn (auto) mà bị Google chặn Unusual Activity -> tự chờ 5s rồi thử lại bằng Chrome hiện cửa sổ (headed)
+  const errRaw = `${res.stderr || ''}\n${extractErrorDetail(res)}`;
+  if (!res.ok && /PUBLIC_ERROR_UNUSUAL_ACTIVITY|UNUSUAL_ACTIVITY/i.test(errRaw)) {
+    setStatus('Bị Unusual Activity khi chạy ẩn — đang tự thử lại bằng Chrome hiện cửa sổ...', true);
+    startStageLoading('imgPreviewStage', 'Đang thử lại bằng Chrome thật...');
+    await new Promise((r) => setTimeout(r, 5000));
+    const retryPayload = {
+      ...payload,
+      projectId: payload.projectId || res.projectId || '',
+      projectTitle: payload.projectId || res.projectId ? '' : payload.projectTitle,
+      browserVisibility: 'headed',
+    };
+    res = await window.flowApi.generateImage(retryPayload);
+  }
+
   stopStageLoading();
   setBusy(false);
 
@@ -687,12 +715,18 @@ $('btnGenImage').addEventListener('click', async () => {
     await showLatestPreview('image', res.savedFiles?.[0]);
   } else {
     const detail = extractErrorDetail(res);
+    const isSelectorOrTimeout = res.code === 23 || /TimeoutError|aspect-ratio|picker/i.test(`${res.stderr || ''}\n${detail}`);
     setStatus(`Tạo ảnh gặp lỗi: ${detail}`);
     $('imgPreviewStage').innerHTML = `
       <div class="stage-empty">
         <div class="stage-icon" style="color:var(--danger);">!</div>
         <p>Tạo ảnh không thành công</p>
         <span style="max-width:90%;color:#ff9b9e;">${detail}</span>
+        ${
+          isSelectorOrTimeout
+            ? '<span style="max-width:90%;color:#a9beff;margin-top:6px;">💡 Mẹo: Vào tab <b>Tài Khoản & Cài Đặt</b> → bấm <b>⬆ Cập nhật gflow-cli</b> để đồng bộ giao diện Google Flow mới nhất.</span>'
+            : ''
+        }
       </div>
     `;
     showToast(`Lỗi tạo ảnh: ${detail}`, 'error');

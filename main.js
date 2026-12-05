@@ -291,24 +291,20 @@ ipcMain.handle('save-config', (_e, cfg) => {
   return updated;
 });
 
-ipcMain.handle('check-env', async () => {
-  const gflowLocal = path.join(os.homedir(), '.local', 'bin', 'gflow.exe');
-  let hasGflow = process.platform === 'win32' && fs.existsSync(gflowLocal);
-  if (!hasGflow) {
-    hasGflow = await new Promise((resolve) => {
-      execFile(process.platform === 'win32' ? 'where' : 'which', ['gflow'], (err) => resolve(!err));
-    });
-  }
-  const chromePaths = [
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-    path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
-  ];
-  const hasChrome = process.platform !== 'win32' || chromePaths.some((p) => p && fs.existsSync(p));
-  return { hasGflow, hasChrome };
-});
+const MIN_GFLOW_VERSION = '0.114.0';
 
-ipcMain.handle('install-engine', async () => {
+function getInstalledGflowVersion() {
+  return new Promise((resolve) => {
+    const bin = resolveGflowBin();
+    execFile(bin, ['--version'], { windowsHide: true }, (err, stdout, stderr) => {
+      if (err) return resolve('');
+      const m = `${stdout || ''}\n${stderr || ''}`.match(/(\d+\.\d+\.\d+)/);
+      resolve(m ? m[1] : '');
+    });
+  });
+}
+
+function installOrUpgradeEngine() {
   return new Promise((resolve) => {
     const psScript = `
       $ErrorActionPreference = 'Stop'
@@ -319,13 +315,13 @@ ipcMain.handle('install-engine', async () => {
         irm https://astral.sh/uv/install.ps1 | iex
         $env:Path = "$localBin;$env:Path"
       }
-      Write-Output '>>> Dang cai dat gflow-cli...'
+      Write-Output '>>> Dang cai dat / nang cap gflow-cli ban moi nhat...'
       uv tool install --upgrade gflow-cli
-      Write-Output '>>> Dang cai dat Playwright Chromium (~150MB)...'
+      Write-Output '>>> Dang dong bo Playwright Chromium...'
       uv tool run --from gflow-cli playwright install chromium
-      Write-Output '>>> HOAN TAT CAI DAT LOI!'
+      Write-Output '>>> HOAN TAT CAI DAT / NANG CAP LOI!'
     `;
-    sendLog('Bắt đầu cài đặt tự động uv + gflow-cli + Playwright Chromium...', 'cmd');
+    sendLog('Bắt đầu cài đặt / nâng cấp uv + gflow-cli + Playwright Chromium...', 'cmd');
     const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psScript], {
       windowsHide: true,
     });
@@ -334,7 +330,7 @@ ipcMain.handle('install-engine', async () => {
     child.stderr.on('data', (d) => d.toString('utf-8').split(/\r?\n/).filter(Boolean).forEach((l) => sendLog(l, 'stderr')));
     child.on('close', (code) => {
       if (activeChild === child) activeChild = null;
-      sendLog(`Cài đặt kết thúc (exit code: ${code})`, code === 0 ? 'success' : 'error');
+      sendLog(`Cài đặt / nâng cấp lõi kết thúc (exit code: ${code})`, code === 0 ? 'success' : 'error');
       resolve({ ok: code === 0, code });
     });
     child.on('error', (err) => {
@@ -343,7 +339,28 @@ ipcMain.handle('install-engine', async () => {
       resolve({ ok: false, code: -1 });
     });
   });
+}
+
+ipcMain.handle('check-env', async () => {
+  const gflowLocal = path.join(os.homedir(), '.local', 'bin', 'gflow.exe');
+  let hasGflow = process.platform === 'win32' && fs.existsSync(gflowLocal);
+  if (!hasGflow) {
+    hasGflow = await new Promise((resolve) => {
+      execFile(process.platform === 'win32' ? 'where' : 'which', ['gflow'], (err) => resolve(!err));
+    });
+  }
+  const gflowVersion = hasGflow ? await getInstalledGflowVersion() : '';
+  const needsCoreUpgrade = Boolean(hasGflow && gflowVersion && compareSemver(gflowVersion, MIN_GFLOW_VERSION) < 0);
+  const chromePaths = [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+  ];
+  const hasChrome = process.platform !== 'win32' || chromePaths.some((p) => p && fs.existsSync(p));
+  return { hasGflow, gflowVersion, minGflowVersion: MIN_GFLOW_VERSION, needsCoreUpgrade, hasChrome };
 });
+
+ipcMain.handle('install-engine', async () => installOrUpgradeEngine());
 
 ipcMain.handle('auth-list', async () => {
   const local = scanLocalProfiles();
@@ -382,7 +399,7 @@ ipcMain.handle('run-doctor', async () => {
 });
 
 ipcMain.handle('update-gflow', async () => {
-  return runGflow(['update'], { streamLogs: true, trackActive: true });
+  return installOrUpgradeEngine();
 });
 
 function compareSemver(a, b) {
@@ -775,7 +792,7 @@ ipcMain.handle('generate-image', async (_e, opts) => {
   if (vis) args.push('--browser-visibility', vis);
 
   args.push('--json');
-  args.push(opts.prompt);
+  args.push('--', opts.prompt);
 
   const res = await runGflow(args, { trackActive: true, windowsHide: vis === 'headless' });
   let resolvedProjectId = projectId || res.json?.project_id || extractProjectIdFromLogs(res.stdout, res.stderr) || '';
@@ -840,7 +857,7 @@ ipcMain.handle('generate-video', async (_e, opts) => {
   if (vis) args.push('--browser-visibility', vis);
 
   args.push('--json');
-  args.push(opts.prompt);
+  args.push('--', opts.prompt);
 
   const res = await runGflow(args, { trackActive: true, windowsHide: vis === 'headless' });
   let resolvedProjectId = projectId || res.json?.project_id || extractProjectIdFromLogs(res.stdout, res.stderr) || '';

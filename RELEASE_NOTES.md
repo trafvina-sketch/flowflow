@@ -1,12 +1,13 @@
-## 🚀 Bản cập nhật v1.2.2 — Tối ưu tuyệt đối Auto-Update Portable & Hiển thị phiên bản
+## 🚀 Bản cập nhật v1.2.3 — Sửa lỗi Tạo Ảnh Text-to-Image (Google Flow đổi giao diện 04/12)
 
-### Cải tiến trong v1.2.2
-1. **Tối ưu tiến trình Auto-Update cho Portable `.exe`:**
-   - Chạy tiến trình cập nhật PowerShell trong thư mục `%TEMP%` (`cwd: os.tmpdir()`) để không bao giờ giữ khóa thư mục giải nén tạm của NSIS Portable Wrapper.
-   - Chờ cả tiến trình Electron lẫn tiến trình NSIS wrapper bên ngoài thoát hẳn trước khi ghi đè, đồng thời ghi nhật ký chẩn đoán vào `%TEMP%\flow_veo_updater.log`.
-2. **Hiển thị rõ số phiên bản (`v1.2.2`) ngay dưới tên phần mềm** ở góc trên bên trái để dễ kiểm tra đang chạy bản nào.
-
-*(Lưu ý: Khách đang dùng bản cũ `v1.0.0`–`v1.2.0` vui lòng tải trực tiếp bản `v1.2.2` một lần từ link GitHub bên dưới; từ `v1.2.1` / `v1.2.2` trở đi có thể bấm "Cập nhật ngay" ngay trong phần mềm.)*
+### Đã sửa lỗi & Cải tiến
+1. **Tự động phát hiện & nâng cấp lõi `gflow-cli` lên `v0.114.0+` (+ Playwright Chromium đồng bộ):**
+   - Google Flow vừa đổi giao diện chọn tỷ lệ ảnh (`aspect-ratio-menu-trigger`) khiến lõi `gflow-cli` cũ (`< 0.114.0`) báo lỗi `TimeoutError` khi tạo ảnh Text-to-Image / I2I.
+   - Phần mềm giờ tự kiểm tra phiên bản lõi khi khởi động và hiện thanh **⚡ Nâng cấp lõi ngay** (1 chạm cập nhật cả `gflow-cli` lẫn Playwright Chromium).
+2. **Sửa lỗi prompt bắt đầu bằng dấu `-` / `--`:**
+   - Thêm dấu tách `--` trước prompt khi gọi lệnh để prompt có dấu gạch đầu dòng không bị lỗi cú pháp CLI (`exit 2`).
+3. **Tự phục hồi khi Tạo Ảnh đơn gặp `Unusual Activity` & hiển thị rõ chi tiết lỗi:**
+   - Tự thử lại 1 lần bằng Chrome thật (`headed`) khi chạy ẩn bị Google chặn; hiển thị rõ dòng lỗi chi tiết thay vì chỉ hiện mã số.
 
 ---
 **Hỗ trợ:** Đường Thọ — Zalo/SĐT **0934 415 387** • [gencpu.com](https://gencpu.com) • [genpixo.com](https://genpixo.com)
