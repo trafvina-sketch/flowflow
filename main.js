@@ -418,17 +418,57 @@ function fetchJsonHttps(url) {
   });
 }
 
-function downloadFileHttps(url, destPath) {
+function downloadFileHttps(url, destPath, expectedSize = 0, onProgress = null) {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { headers: { 'User-Agent': 'Flow-Veo-Studio-Updater' } }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        return resolve(downloadFileHttps(res.headers.location, destPath));
+        res.resume();
+        return resolve(downloadFileHttps(res.headers.location, destPath, expectedSize, onProgress));
       }
-      if (res.statusCode !== 200) return reject(new Error(`HTTP ${res.statusCode}`));
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode}`));
+      }
+      const totalBytes = Number(res.headers['content-length']) || expectedSize || 0;
+      let downloaded = 0;
+      let lastReport = 0;
       const file = fs.createWriteStream(destPath);
+      res.on('data', (chunk) => {
+        downloaded += chunk.length;
+        const now = Date.now();
+        if (onProgress && (now - lastReport > 250 || (totalBytes > 0 && downloaded >= totalBytes))) {
+          lastReport = now;
+          onProgress({ downloaded, total: totalBytes });
+        }
+      });
       res.pipe(file);
-      file.on('finish', () => file.close(() => resolve(destPath)));
-      file.on('error', reject);
+      file.on('finish', () => {
+        file.close(() => {
+          try {
+            const actual = fs.statSync(destPath).size;
+            if (actual < 5 * 1024 * 1024) {
+              try { fs.unlinkSync(destPath); } catch (_e) {}
+              return reject(new Error(`File tải về bị thiếu dung lượng (${actual} bytes).`));
+            }
+            if (totalBytes > 0 && actual !== totalBytes) {
+              try { fs.unlinkSync(destPath); } catch (_e) {}
+              return reject(new Error(`Tải chưa trọn vẹn (${actual}/${totalBytes} bytes). Vui lòng thử lại.`));
+            }
+            resolve({ path: destPath, size: actual });
+          } catch (err) {
+            reject(err);
+          }
+        });
+      });
+      file.on('error', (err) => {
+        try { fs.unlinkSync(destPath); } catch (_e) {}
+        reject(err);
+      });
+      res.on('error', (err) => {
+        try { file.close(); } catch (_e) {}
+        try { fs.unlinkSync(destPath); } catch (_e) {}
+        reject(err);
+      });
     });
     req.on('error', reject);
   });
@@ -452,6 +492,7 @@ ipcMain.handle('check-app-update', async () => {
       releaseUrl: rel.html_url || `https://github.com/${repo}/releases`,
       downloadUrl: exeAsset ? exeAsset.browser_download_url : '',
       assetName: exeAsset ? exeAsset.name : '',
+      assetSize: exeAsset ? Number(exeAsset.size || 0) : 0,
       notes: rel.body || '',
     };
   } catch (err) {
@@ -459,38 +500,123 @@ ipcMain.handle('check-app-update', async () => {
   }
 });
 
-ipcMain.handle('download-app-update', async (_e, { downloadUrl, assetName, releaseUrl }) => {
+function buildWindowsUpdaterPs1({ tmpExe, targetExe, fallbackExe, parentPid, expectedSize }) {
+  const esc = (s) => String(s).replace(/'/g, "''");
+  return [
+    "$ErrorActionPreference = 'Continue'",
+    `$tmpExe = '${esc(tmpExe)}'`,
+    `$targetExe = '${esc(targetExe)}'`,
+    `$fallbackExe = '${esc(fallbackExe)}'`,
+    `$parentPid = ${Number(parentPid) || 0}`,
+    `$expectedSize = ${Number(expectedSize) || 0}`,
+    '',
+    '# 1. Chờ tiến trình Electron hiện tại thoát hẳn',
+    'for ($w = 0; $w -lt 40; $w++) {',
+    '  if ($parentPid -le 0 -or -not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }',
+    '  Start-Sleep -Milliseconds 300',
+    '}',
+    '# Chờ thêm để NSIS Portable Wrapper dọn temp và nhả khóa file .exe gốc',
+    'Start-Sleep -Milliseconds 1200',
+    '',
+    '# 2. Thử ghi đè file .exe gốc tối đa 90 lần (~45 giây)',
+    '$replaced = $false',
+    'for ($i = 0; $i -lt 90; $i++) {',
+    '  try {',
+    '    [System.IO.File]::Copy($tmpExe, $targetExe, $true)',
+    '    $copiedSize = (Get-Item -LiteralPath $targetExe).Length',
+    '    if ($expectedSize -le 0 -or $copiedSize -eq $expectedSize) {',
+    '      $replaced = $true',
+    '      break',
+    '    }',
+    '  } catch {',
+    '    Start-Sleep -Milliseconds 500',
+    '  }',
+    '}',
+    '',
+    '# 3. Mở đúng bản MỚI (nếu file gốc bị khóa/chỉ đọc thì lưu bản mới cạnh đó rồi mở)',
+    '$launchExe = $targetExe',
+    'if (-not $replaced) {',
+    '  try {',
+    '    [System.IO.File]::Copy($tmpExe, $fallbackExe, $true)',
+    '    $launchExe = $fallbackExe',
+    '  } catch {',
+    '    $launchExe = $tmpExe',
+    '  }',
+    '}',
+    '',
+    'Start-Sleep -Milliseconds 500',
+    'if (Test-Path -LiteralPath $launchExe) {',
+    '  Start-Process -FilePath $launchExe',
+    '}',
+    'if ($launchExe -ne $tmpExe) {',
+    '  Remove-Item -LiteralPath $tmpExe -Force -ErrorAction SilentlyContinue',
+    '}',
+    'Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue',
+  ].join('\r\n');
+}
+
+ipcMain.handle('download-app-update', async (_e, { downloadUrl, assetName, assetSize, latestVersion, releaseUrl }) => {
   if (!downloadUrl) {
     if (releaseUrl) await shell.openExternal(releaseUrl);
     return { ok: true, openedBrowser: true };
   }
   try {
-    const tmpExe = path.join(os.tmpdir(), assetName || `Flow-Veo-Studio-update-${Date.now()}.exe`);
-    sendLog(`Đang tải bản cập nhật mới từ GitHub...`, 'cmd');
-    await downloadFileHttps(downloadUrl, tmpExe);
-    sendLog(`Đã tải xong: ${tmpExe}`, 'success');
+    const safeName = `Flow-Veo-Studio-v${(latestVersion || 'new').replace(/[^0-9.a-zA-Z_-]/g, '')}-${Date.now()}.exe`;
+    const tmpExe = path.join(os.tmpdir(), safeName);
+    sendLog(`Đang tải bản cập nhật v${latestVersion || 'mới'} từ GitHub...`, 'cmd');
 
-    // If running as packaged portable exe, auto-replace & relaunch
+    const { size: downloadedSize } = await downloadFileHttps(downloadUrl, tmpExe, Number(assetSize) || 0, ({ downloaded, total }) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const pct = total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : 0;
+        mainWindow.webContents.send('update-progress', { downloaded, total, pct });
+      }
+    });
+    sendLog(`Đã tải xong (${(downloadedSize / (1024 * 1024)).toFixed(1)} MB): ${tmpExe}`, 'success');
+
+    // If running as packaged portable exe on Windows, use UTF-8 PowerShell retry-wait updater
     const portableExe = process.env.PORTABLE_EXECUTABLE_FILE;
-    if (portableExe && fs.existsSync(portableExe)) {
-      const batPath = path.join(os.tmpdir(), `update_flow_veo_${Date.now()}.bat`);
-      const bat = [
-        '@echo off',
-        'timeout /t 2 /nobreak >nul',
-        `copy /Y "${tmpExe}" "${portableExe}" >nul`,
-        `start "" "${portableExe}"`,
-        `del "${tmpExe}" >nul 2>&1`,
-        'del "%~f0" >nul 2>&1',
-      ].join('\r\n');
-      fs.writeFileSync(batPath, bat, 'utf-8');
-      spawn('cmd.exe', ['/c', batPath], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-      app.quit();
+    if (process.platform === 'win32' && portableExe && fs.existsSync(portableExe)) {
+      const targetDir = path.dirname(portableExe);
+      const fallbackExe = path.join(
+        targetDir,
+        `Flow-Veo-Studio-DuongTho-v${(latestVersion || 'new').replace(/[^0-9.a-zA-Z_-]/g, '')}.exe`
+      );
+      const ps1Path = path.join(os.tmpdir(), `update_flow_veo_${Date.now()}.ps1`);
+      const ps1Body = buildWindowsUpdaterPs1({
+        tmpExe,
+        targetExe: portableExe,
+        fallbackExe,
+        parentPid: process.pid,
+        expectedSize: downloadedSize,
+      });
+      // Write UTF-8 with BOM so PowerShell 5.1 reads Vietnamese paths 100% accurately
+      fs.writeFileSync(ps1Path, '\uFEFF' + ps1Body, 'utf-8');
+
+      spawn(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps1Path],
+        { detached: true, stdio: 'ignore', windowsHide: true }
+      ).unref();
+
+      // Terminate any active child cleanly and exit immediately so NSIS wrapper releases lock
+      if (activeChild && activeChild.pid) {
+        try { execFile('taskkill', ['/pid', String(activeChild.pid), '/T', '/F']); } catch (_err) {}
+      }
+      setTimeout(() => app.exit(0), 250);
       return { ok: true, restarting: true };
     }
 
-    // Fallback: show downloaded exe in Explorer
-    shell.showItemInFolder(tmpExe);
-    return { ok: true, path: tmpExe };
+    // Fallback (dev mode / non-portable): move to Downloads & open in Explorer
+    const dlDest = path.join(os.homedir(), 'Downloads', assetName || `Flow-Veo-Studio-v${latestVersion || 'new'}.exe`);
+    try {
+      fs.copyFileSync(tmpExe, dlDest);
+      fs.unlinkSync(tmpExe);
+      shell.showItemInFolder(dlDest);
+      return { ok: true, path: dlDest };
+    } catch (_err) {
+      shell.showItemInFolder(tmpExe);
+      return { ok: true, path: tmpExe };
+    }
   } catch (err) {
     sendLog(`Lỗi tải cập nhật: ${err.message}`, 'error');
     return { ok: false, error: err.message };

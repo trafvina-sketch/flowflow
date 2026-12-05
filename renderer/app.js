@@ -410,19 +410,41 @@ async function checkForAppUpdate(silent = false) {
 }
 
 $('btnCheckAppUpdate')?.addEventListener('click', () => checkForAppUpdate(false));
+$('btnManualUpdate')?.addEventListener('click', () => {
+  const url = pendingUpdateInfo?.downloadUrl || pendingUpdateInfo?.releaseUrl || 'https://github.com/trafvina-sketch/flowflow/releases/latest';
+  window.flowApi.openExternal(url);
+});
+if (window.flowApi.onUpdateProgress) {
+  window.flowApi.onUpdateProgress(({ downloaded, total, pct }) => {
+    const mbDone = (downloaded / (1024 * 1024)).toFixed(1);
+    const mbTotal = total > 0 ? (total / (1024 * 1024)).toFixed(1) : '?';
+    const btn = $('btnDownloadUpdate');
+    if (btn) btn.textContent = `⏳ Đang tải ${pct}% (${mbDone}/${mbTotal} MB)`;
+    setStatus(`Đang tải bản cập nhật mới: ${pct}% (${mbDone}/${mbTotal} MB)...`, true);
+  });
+}
 $('btnDownloadUpdate')?.addEventListener('click', async () => {
   if (!pendingUpdateInfo) return;
   const btn = $('btnDownloadUpdate');
   btn.disabled = true;
-  btn.textContent = '⏳ Đang tải bản mới...';
+  btn.textContent = '⏳ Đang tải 0%...';
   setStatus('Đang tải bản cập nhật mới từ GitHub...', true);
   const res = await window.flowApi.downloadAppUpdate(pendingUpdateInfo);
   setBusy(false);
   if (res.ok) {
-    showToast(res.restarting ? 'Đang tự động cập nhật và khởi động lại...' : 'Đã tải xong bản cập nhật mới!', 'success');
+    if (res.restarting) {
+      btn.textContent = '🔄 Đang cài đặt & khởi động lại...';
+      setStatus('Đang thay file .exe mới và tự khởi động lại (chờ ~5 giây)...', true);
+      showToast('Đã tải xong! Đang tự động thay bản mới và khởi động lại...', 'success');
+    } else {
+      btn.disabled = false;
+      btn.textContent = '✅ Đã tải xong';
+      showToast('Đã tải xong bản cập nhật mới trong thư mục Downloads!', 'success');
+    }
   } else {
     btn.disabled = false;
     btn.textContent = '⬇ Thử lại';
+    setStatus(`Lỗi tải cập nhật: ${res.error || ''}`, false);
     showToast(`Lỗi tải cập nhật: ${res.error || ''}`, 'error');
   }
 });

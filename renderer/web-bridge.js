@@ -129,5 +129,6 @@ if (!window.flowApi) {
       logListeners.add(cb);
       return () => logListeners.delete(cb);
     },
+    onUpdateProgress: () => () => {},
   };
 }

@@ -43,4 +43,9 @@ contextBridge.exposeInMainWorld('flowApi', {
     ipcRenderer.on('gflow-log', listener);
     return () => ipcRenderer.removeListener('gflow-log', listener);
   },
+  onUpdateProgress: (cb) => {
+    const listener = (_e, data) => cb(data);
+    ipcRenderer.on('update-progress', listener);
+    return () => ipcRenderer.removeListener('update-progress', listener);
+  },
 });
