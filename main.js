@@ -282,7 +282,7 @@ app.on('window-all-closed', () => {
 
 // ================= IPC HANDLERS =================
 
-ipcMain.handle('get-config', () => loadConfig());
+ipcMain.handle('get-config', () => ({ ...loadConfig(), appVersion: pkg.version || app.getVersion() }));
 ipcMain.handle('save-config', (_e, cfg) => {
   const updated = saveConfig(cfg);
   try {
@@ -502,21 +502,31 @@ ipcMain.handle('check-app-update', async () => {
 
 function buildWindowsUpdaterPs1({ tmpExe, targetExe, fallbackExe, parentPid, expectedSize }) {
   const esc = (s) => String(s).replace(/'/g, "''");
+  const logPath = path.join(os.tmpdir(), 'flow_veo_updater.log');
   return [
     "$ErrorActionPreference = 'Continue'",
     `$tmpExe = '${esc(tmpExe)}'`,
     `$targetExe = '${esc(targetExe)}'`,
     `$fallbackExe = '${esc(fallbackExe)}'`,
+    `$logPath = '${esc(logPath)}'`,
     `$parentPid = ${Number(parentPid) || 0}`,
     `$expectedSize = ${Number(expectedSize) || 0}`,
+    'function Write-Log($m) { try { Add-Content -LiteralPath $logPath -Value "$(Get-Date -Format HH:mm:ss) $m" -Encoding UTF8 } catch {} }',
+    'Set-Location $env:TEMP',
+    'Write-Log "Start update -> $targetExe (size=$expectedSize, pid=$parentPid)"',
     '',
     '# 1. Chờ tiến trình Electron hiện tại thoát hẳn',
-    'for ($w = 0; $w -lt 40; $w++) {',
+    'for ($w = 0; $w -lt 50; $w++) {',
     '  if ($parentPid -le 0 -or -not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }',
     '  Start-Sleep -Milliseconds 300',
     '}',
-    '# Chờ thêm để NSIS Portable Wrapper dọn temp và nhả khóa file .exe gốc',
-    'Start-Sleep -Milliseconds 1200',
+    '# Chờ thêm tiến trình NSIS Portable wrapper (cùng ExecutablePath) dọn temp & thoát hẳn',
+    'for ($n = 0; $n -lt 40; $n++) {',
+    '  $outer = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -eq $targetExe }',
+    '  if (-not $outer) { break }',
+    '  Start-Sleep -Milliseconds 500',
+    '}',
+    'Start-Sleep -Milliseconds 800',
     '',
     '# 2. Thử ghi đè file .exe gốc tối đa 90 lần (~45 giây)',
     '$replaced = $false',
@@ -526,16 +536,19 @@ function buildWindowsUpdaterPs1({ tmpExe, targetExe, fallbackExe, parentPid, exp
     '    $copiedSize = (Get-Item -LiteralPath $targetExe).Length',
     '    if ($expectedSize -le 0 -or $copiedSize -eq $expectedSize) {',
     '      $replaced = $true',
+    '      Write-Log "Replaced OK on try #$($i+1) ($copiedSize bytes)"',
     '      break',
     '    }',
     '  } catch {',
+    '    if ($i % 10 -eq 0) { Write-Log "Retry #$($i+1): $($_.Exception.Message)" }',
     '    Start-Sleep -Milliseconds 500',
     '  }',
     '}',
     '',
-    '# 3. Mở đúng bản MỚI (nếu file gốc bị khóa/chỉ đọc thì lưu bản mới cạnh đó rồi mở)',
+    '# 3. Mở đúng bản MỚI (nếu file gốc vẫn bị khóa/chỉ đọc thì lưu bản mới cạnh đó rồi mở)',
     '$launchExe = $targetExe',
     'if (-not $replaced) {',
+    '  Write-Log "Target still locked -> saving fallback: $fallbackExe"',
     '  try {',
     '    [System.IO.File]::Copy($tmpExe, $fallbackExe, $true)',
     '    $launchExe = $fallbackExe',
@@ -545,8 +558,9 @@ function buildWindowsUpdaterPs1({ tmpExe, targetExe, fallbackExe, parentPid, exp
     '}',
     '',
     'Start-Sleep -Milliseconds 500',
+    'Write-Log "Launching: $launchExe"',
     'if (Test-Path -LiteralPath $launchExe) {',
-    '  Start-Process -FilePath $launchExe',
+    '  Start-Process -FilePath $launchExe -WorkingDirectory (Split-Path -Parent $launchExe)',
     '}',
     'if ($launchExe -ne $tmpExe) {',
     '  Remove-Item -LiteralPath $tmpExe -Force -ErrorAction SilentlyContinue',
@@ -595,7 +609,7 @@ ipcMain.handle('download-app-update', async (_e, { downloadUrl, assetName, asset
       spawn(
         'powershell.exe',
         ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps1Path],
-        { detached: true, stdio: 'ignore', windowsHide: true }
+        { cwd: os.tmpdir(), detached: true, stdio: 'ignore', windowsHide: true }
       ).unref();
 
       // Terminate any active child cleanly and exit immediately so NSIS wrapper releases lock

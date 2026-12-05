@@ -302,6 +302,9 @@ $('btnClearVidRefs').addEventListener('click', () => {
 // ================= CONFIG & PROFILES =================
 async function loadInit() {
   state.config = await window.flowApi.getConfig();
+  if (state.config.appVersion && $('appVersionBadge')) {
+    $('appVersionBadge').textContent = `by Đường Thọ • v${state.config.appVersion}`;
+  }
   $('settingsOutputDir').value = state.config.outputDir || '';
   $('settingsProxy').value = state.config.proxy || '';
   $('settingsBrowserVis').value = state.config.browserVisibility || 'auto';
