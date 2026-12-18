@@ -320,6 +320,19 @@ const server = http.createServer(async (req, res) => {
       if (body.profile && body.profile.trim()) args.push('--profile', body.profile.trim());
       return sendJson(res, 200, await runGflow(args, { windowsHide: false, streamLogs: true }));
     }
+    if (pathname === '/api/auth/logout' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const name = String(body.profile || '').trim();
+      if (!name) return sendJson(res, 400, { ok: false, code: 2, stderr: 'Thiếu tên profile cần xóa.' });
+      const r = await runGflow(['auth', 'logout', '--profile', name, '--yes'], { streamLogs: true });
+      if (r.ok) {
+        const cfg = loadConfig();
+        if (cfg.activeProfile === name) {
+          saveConfig({ activeProfile: '', activeProjectId: '' });
+        }
+      }
+      return sendJson(res, 200, r);
+    }
     if (pathname === '/api/credits' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const args = ['credits', 'user'];

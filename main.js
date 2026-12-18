@@ -394,6 +394,19 @@ ipcMain.handle('auth-open', async (_e, profile) => {
   return runGflow(args, { windowsHide: false, streamLogs: true, trackActive: false });
 });
 
+ipcMain.handle('auth-logout', async (_e, profile) => {
+  const name = String(profile || '').trim();
+  if (!name) return { ok: false, code: 2, stderr: 'Thiếu tên profile cần xóa.' };
+  const res = await runGflow(['auth', 'logout', '--profile', name, '--yes'], { streamLogs: true });
+  if (res.ok) {
+    const cfg = loadConfig();
+    if (cfg.activeProfile === name) {
+      saveConfig({ activeProfile: '', activeProjectId: '' });
+    }
+  }
+  return res;
+});
+
 ipcMain.handle('credits-user', async (_e, profile) => {
   const args = ['credits', 'user'];
   if (profile) args.push('--profile', profile);

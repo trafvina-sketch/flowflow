@@ -530,6 +530,7 @@ async function refreshProfiles() {
         <button class="btn btn-xs btn-soft" data-act="credits" data-name="${p.name}">Credit</button>
         <button class="btn btn-xs btn-soft" data-act="open" data-name="${p.name}" title="Mở Chrome quản lý thủ công Flow">Mở Chrome</button>
         <button class="btn btn-xs btn-primary" data-act="relogin" data-name="${p.name}">Đăng nhập lại</button>
+        <button class="btn btn-xs btn-danger" data-act="delete" data-name="${p.name}" title="Xóa tài khoản/profile cũ này">Xóa</button>
       </div>
     `;
     table.appendChild(row);
@@ -556,6 +557,42 @@ async function refreshProfiles() {
         window.flowApi.openProfileBrowser?.(name);
       } else if (act === 'relogin') {
         await loginProfile(name);
+      } else if (act === 'delete') {
+        if (state.busy) {
+          showToast('Vui lòng chờ hoặc hủy tác vụ đang chạy trước khi xóa tài khoản', 'error');
+          return;
+        }
+        const target = state.profiles.find((x) => x.name === name);
+        const label = target?.account ? `${name} (${target.account})` : name;
+        if (!confirm(`Xóa tài khoản đã lưu "${label}"?\n\nToàn bộ cookie/phiên đăng nhập của profile này trên máy sẽ bị xóa (không ảnh hưởng ảnh/video đã tải về và tài khoản Google gốc).`)) {
+          return;
+        }
+        const wasActive = $('globalProfileSelect').value === name || state.config?.activeProfile === name;
+        setStatus(`Đang xóa profile "${name}"...`, true);
+        const r = await window.flowApi.deleteProfile(name);
+        setBusy(false);
+        if (r.ok) {
+          if (wasActive) {
+            state.config.activeProfile = '';
+            state.config.activeProjectId = '';
+            $('creditNumber').textContent = '—';
+          }
+          await refreshProfiles();
+          if (wasActive) {
+            const nextProfile = $('globalProfileSelect').value || '';
+            if (nextProfile) {
+              await window.flowApi.useProfile(nextProfile);
+              state.config.activeProfile = nextProfile;
+            }
+            await refreshProjects('');
+          }
+          setStatus(`Đã xóa profile "${name}"`, false);
+          showToast(`Đã xóa tài khoản cũ "${label}"`, 'success');
+        } else {
+          const detail = extractErrorDetail(r);
+          setStatus(`Không xóa được profile "${name}": ${detail}`, false);
+          showToast(`Xóa thất bại (${detail}). Hãy đóng cửa sổ Chrome của profile này rồi thử lại.`, 'error');
+        }
       }
     });
   });

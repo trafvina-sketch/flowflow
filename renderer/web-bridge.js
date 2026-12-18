@@ -84,6 +84,7 @@ if (!window.flowApi) {
     checkAuthStatus: (profile) => postJson('/api/auth/status', { profile }),
     useProfile: (profile) => postJson('/api/auth/use', { profile }),
     openProfileBrowser: (profile) => postJson('/api/auth/open', { profile }),
+    deleteProfile: (profile) => postJson('/api/auth/logout', { profile }),
     checkCredits: (profile) => postJson('/api/credits', { profile }),
     runDoctor: () => postJson('/api/doctor'),
     updateGflow: () => postJson('/api/update'),

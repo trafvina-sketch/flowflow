@@ -1,13 +1,12 @@
-## 🚀 Bản cập nhật v1.3.1 — Đầy đủ mốc thời lượng Video 3–15s & Giới hạn Credit trong Hàng Loạt
+## 🚀 Bản cập nhật v1.3.2 — Thêm nút Xóa tài khoản / Profile cũ
 
-### Cải tiến mới
-1. **Mở đầy đủ các mốc thời lượng lẻ `3–15 giây` cho `Omni 1.2 Flash`:**
-   - Bổ sung đủ `3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 giây` ở cả tab **Tạo Video** và **Chạy Hàng Loạt**.
-   - Tự kiểm tra và cảnh báo ngay nếu chọn `Veo 3.1 Lite` với mốc thời lượng ngoài `4 / 6 / 8 giây`.
-2. **Thêm ô `Giới hạn Credit / cảnh` ngay trong Chạy Hàng Loạt Video (`--max-credits`):**
-   - Áp dụng cho cả 3 chế độ Video SLL (`T2V`, `I2V`, `R2V`) — Flow tự chặn trước khi trừ credit nếu báo giá vượt mức đặt ra.
+### Tính năng mới
+1. **Thêm nút `Xóa` trực tiếp trên từng dòng Profile đã lưu (`gflow auth logout --yes`):**
+   - Nằm ngay bên cạnh nút **Đăng nhập lại** trong tab **Tài Khoản & Cài Đặt**.
+   - Có hộp thoại xác nhận trước khi xóa (hiển thị rõ tên profile & email), xóa sạch cookie/phiên đăng nhập lưu trên máy mà **không ảnh hưởng** ảnh/video đã tải về hay tài khoản Google gốc.
+   - Tự động đặt lại trạng thái **Dự án Flow chung** & chuyển sang profile còn lại (nếu xóa đúng profile đang dùng).
 
-*(Bao gồm toàn bộ nâng cấp của `v1.3.0`: lõi `gflow-cli v0.119.0`, `Nano Banana 3`, 14 tỷ lệ ảnh, ảnh gốc full-size `=s0`, sửa lỗi tạo dự án Flow mới & nút `Mở Chrome` cho từng Profile.)*
+*(Bao gồm toàn bộ nâng cấp của `v1.3.0` & `v1.3.1`: lõi `gflow-cli v0.119.0`, `Nano Banana 3`, 14 tỷ lệ ảnh, ảnh gốc full-size `=s0`, mốc thời lượng video đầy đủ `3–15s`, ô `Giới hạn Credit / cảnh` trong Hàng Loạt & nút `Mở Chrome` cho từng Profile.)*
 
 ---
 **Hỗ trợ:** Đường Thọ — Zalo/SĐT **0934 415 387** • [gencpu.com](https://gencpu.com) • [genpixo.com](https://genpixo.com)
