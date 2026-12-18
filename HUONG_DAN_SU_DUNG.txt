@@ -16,7 +16,7 @@
 3. ĐĂNG NHẬP & SỬ DỤNG:
    - Bấm "+ Đăng nhập" ở góc trên bên trái -> Đăng nhập tài khoản Google Flow trên cửa sổ Chrome vừa bật lên.
    - Sau khi đăng nhập xong:
-     + Tab "Tạo Ảnh": Tạo ảnh T2I / I2I (không tốn credit).
+     + Tab "Tạo Ảnh": Tạo ảnh T2I / I2I (Nano Banana 3 / 2.1 / 2 Lite, 14 tỷ lệ, ảnh gốc full-size, không tốn credit).
      + Tab "Tạo Video": Tạo video T2V / I2V / R2V (chọn Veo 3.1 Lite hoặc Omni 1.2 Flash).
      + Tab "Chạy Hàng Loạt": Tạo ảnh (T2I/I2I) và video (T2V/I2V/R2V) số lượng lớn;
        tự động gom chung vào 1 dự án Flow duy nhất (không tạo rác nhiều dự án)

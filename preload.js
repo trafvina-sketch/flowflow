@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('flowApi', {
   loginProfile: (opts) => ipcRenderer.invoke('auth-login', opts),
   checkAuthStatus: (profile) => ipcRenderer.invoke('auth-status', profile),
   useProfile: (profile) => ipcRenderer.invoke('auth-use', profile),
+  openProfileBrowser: (profile) => ipcRenderer.invoke('auth-open', profile),
   checkCredits: (profile) => ipcRenderer.invoke('credits-user', profile),
   runDoctor: () => ipcRenderer.invoke('run-doctor'),
   updateGflow: () => ipcRenderer.invoke('update-gflow'),

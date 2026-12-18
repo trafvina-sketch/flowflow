@@ -327,7 +327,7 @@ async function loadInit() {
       if ($('setupBannerTitle')) {
         $('setupBannerTitle').textContent = `⚠️ Cần nâng cấp lõi Google Flow (hiện tại v${env.gflowVersion} → v${env.minGflowVersion}+)`;
       }
-      $('setupBannerText').textContent = 'Google Flow vừa thay đổi giao diện Tạo Ảnh (04/12). Bấm nút bên phải để nâng cấp lõi sửa lỗi Tạo Ảnh Text-to-Image trong ~1 phút.';
+      $('setupBannerText').textContent = 'Lõi mới (v0.119.0+) bổ sung Nano Banana 3, ảnh full-size gốc, 14 tỷ lệ khung hình & sửa lỗi tạo dự án Flow mới. Bấm để nâng cấp trong ~1–2 phút.';
       $('btnInstallEngine').textContent = '⚡ Nâng cấp lõi ngay';
     }
   }
@@ -528,6 +528,7 @@ async function refreshProfiles() {
         <button class="btn btn-xs btn-soft" data-act="use" data-name="${p.name}">Chọn</button>
         <button class="btn btn-xs btn-soft" data-act="status" data-name="${p.name}">Kiểm tra</button>
         <button class="btn btn-xs btn-soft" data-act="credits" data-name="${p.name}">Credit</button>
+        <button class="btn btn-xs btn-soft" data-act="open" data-name="${p.name}" title="Mở Chrome quản lý thủ công Flow">Mở Chrome</button>
         <button class="btn btn-xs btn-primary" data-act="relogin" data-name="${p.name}">Đăng nhập lại</button>
       </div>
     `;
@@ -550,6 +551,9 @@ async function refreshProfiles() {
         showToast(r.ok ? `Phiên "${name}" đang hoạt động tốt` : `Cần đăng nhập lại "${name}"`, r.ok ? 'success' : 'error');
       } else if (act === 'credits') {
         await checkCreditsFor(name);
+      } else if (act === 'open') {
+        showToast(`Đang mở Chrome profile "${name}" — hãy đóng cửa sổ đó trước khi tạo ảnh/video`, 'info');
+        window.flowApi.openProfileBrowser?.(name);
       } else if (act === 'relogin') {
         await loginProfile(name);
       }
@@ -943,7 +947,7 @@ function updateBatchTypeUI() {
     $('batchPromptLabel').textContent = 'Danh sách Prompt cho từng cảnh R2V (mỗi dòng 1 cảnh — tự đánh STT / Scene)';
     $('batchModel').value = 'omni-1.2-flash';
   } else if (val === 'image-i2i') {
-    $('batchRefLabel').textContent = 'Ảnh tham chiếu I2I dùng chung cho mọi cảnh (Nano Banana 2.1 tối đa 10 ảnh)';
+    $('batchRefLabel').textContent = 'Ảnh tham chiếu I2I dùng chung cho mọi cảnh (Nano Banana 3: tối đa 14 ảnh, 2.1: 10 ảnh, 2 Lite: 3 ảnh)';
     $('batchPromptLabel').textContent = 'Danh sách Prompt biến đổi ảnh (mỗi dòng 1 cảnh — tự đánh STT / Scene)';
     $('batchModel').value = 'nano2';
   } else if (isI2v) {
@@ -1005,6 +1009,21 @@ $('btnEnqueuePrompts').addEventListener('click', () => {
   const filePfx = $('batchFilePrefix')?.value.trim() || 'Scene';
   const startNum = Math.max(1, Number($('batchStartNum')?.value) || 1);
   const profile = $('globalProfileSelect').value || '';
+
+  const isVideoBatch = batchType.startsWith('video');
+  const isVideoModel = model.startsWith('veo') || model.startsWith('omni');
+  if (isVideoBatch && !isVideoModel) {
+    showToast('Vui lòng chọn model Video (veo-lite hoặc omni-1.2-flash)', 'error');
+    return;
+  }
+  if (!isVideoBatch && isVideoModel) {
+    showToast('Vui lòng chọn model Ảnh (nano2, nano3, nano2-lite hoặc nano-pro)', 'error');
+    return;
+  }
+  if (isVideoBatch && aspect !== '9:16' && aspect !== '16:9') {
+    showToast('Video chỉ hỗ trợ tỷ lệ 9:16 hoặc 16:9 — vui lòng chọn lại tỷ lệ', 'error');
+    return;
+  }
 
   if (batchType === 'video-i2v') {
     if (!state.batchImages.length) {
@@ -1084,6 +1103,11 @@ $('btnEnqueuePrompts').addEventListener('click', () => {
   if (batchType === 'image-i2i') {
     if (!state.batchRefs.length) {
       showToast('Vui lòng chọn ít nhất 1 ảnh tham chiếu cho Ảnh I2I hàng loạt', 'error');
+      return;
+    }
+    const maxImgRefs = model === 'nano3' ? 14 : model === 'nano2-lite' ? 3 : 10;
+    if (state.batchRefs.length > maxImgRefs) {
+      showToast(`Model ${model} chỉ hỗ trợ tối đa ${maxImgRefs} ảnh tham chiếu (bạn đang chọn ${state.batchRefs.length})`, 'error');
       return;
     }
     if (!lines.length) {

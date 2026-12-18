@@ -291,7 +291,7 @@ ipcMain.handle('save-config', (_e, cfg) => {
   return updated;
 });
 
-const MIN_GFLOW_VERSION = '0.114.0';
+const MIN_GFLOW_VERSION = '0.119.0';
 
 function getInstalledGflowVersion() {
   return new Promise((resolve) => {
@@ -386,6 +386,12 @@ ipcMain.handle('auth-use', async (_e, profile) => {
   saveConfig({ activeProfile: profile || '' });
   if (!profile) return { ok: true };
   return runGflow(['auth', 'use', profile], { streamLogs: true });
+});
+
+ipcMain.handle('auth-open', async (_e, profile) => {
+  const args = ['auth', 'open'];
+  if (profile && profile.trim()) args.push('--profile', profile.trim());
+  return runGflow(args, { windowsHide: false, streamLogs: true, trackActive: false });
 });
 
 ipcMain.handle('credits-user', async (_e, profile) => {

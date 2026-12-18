@@ -132,7 +132,7 @@
           <header class="page-header">
             <div>
               <h2>Tạo Ảnh AI</h2>
-              <p class="subtitle">Nano Banana 2.1 / Pro / Imagen 4 — Không tốn Flow credit</p>
+              <p class="subtitle">Nano Banana 3 / 2.1 / 2 Lite — Không tốn Flow credit (lưu ảnh gốc full-size)</p>
             </div>
             <div class="segmented" id="imgModeGroup">
               <button class="seg-btn active" data-value="t2i">Text → Ảnh (T2I)</button>
@@ -162,9 +162,10 @@
               <div class="form-group">
                 <label>Model ảnh</label>
                 <select id="imgModel">
-                  <option value="nano2" selected>Nano Banana 2.1 (nano2 — Nhanh &amp; đẹp nhất)</option>
-                  <option value="nano-pro">Nano Banana Pro (nano-pro)</option>
-                  <option value="nano2-lite">Nano Banana 2 Lite (nano2-lite)</option>
+                  <option value="nano2" selected>Nano Banana 2.1 (nano2 — Nhanh &amp; ổn định, 10 ảnh ref)</option>
+                  <option value="nano3">Nano Banana 3 (nano3 — Mới nhất, 14 ảnh ref)</option>
+                  <option value="nano2-lite">Nano Banana 2 Lite (nano2-lite — 3 ảnh ref)</option>
+                  <option value="nano-pro">Nano Banana Pro (nano-pro — Ngừng 22/12/2026)</option>
                   <option value="imagen4">Imagen 4 (chỉ hỗ trợ labs.google cũ)</option>
                 </select>
               </div>
@@ -177,6 +178,20 @@
                   <button class="pill" data-value="1:1">1:1 Vuông</button>
                   <button class="pill" data-value="4:3">4:3</button>
                   <button class="pill" data-value="3:4">3:4</button>
+                  <details class="advanced-box" style="width:100%;margin-top:4px;">
+                    <summary>+ 9 tỷ lệ mở rộng (flow.google.com)</summary>
+                    <div class="pill-group" style="margin-top:8px;">
+                      <button class="pill" data-value="21:9">21:9</button>
+                      <button class="pill" data-value="3:2">3:2</button>
+                      <button class="pill" data-value="2:3">2:3</button>
+                      <button class="pill" data-value="4:5">4:5</button>
+                      <button class="pill" data-value="5:4">5:4</button>
+                      <button class="pill" data-value="4:1">4:1</button>
+                      <button class="pill" data-value="8:1">8:1</button>
+                      <button class="pill" data-value="1:4">1:4</button>
+                      <button class="pill" data-value="1:8">1:8</button>
+                    </div>
+                  </details>
                 </div>
                 <input type="hidden" id="imgAspect" value="9:16" />
               </div>
@@ -387,8 +402,10 @@
               <div class="form-group">
                 <label>Model</label>
                 <select id="batchModel">
-                  <option value="nano2">nano2 (Ảnh)</option>
-                  <option value="nano-pro">nano-pro (Ảnh)</option>
+                  <option value="nano2">nano2 — Nano Banana 2.1 (Ảnh, 10 ref)</option>
+                  <option value="nano3">nano3 — Nano Banana 3 (Ảnh mới, 14 ref)</option>
+                  <option value="nano2-lite">nano2-lite — Nano Banana 2 Lite (Ảnh, 3 ref)</option>
+                  <option value="nano-pro">nano-pro (Ảnh — Ngừng 22/12/2026)</option>
                   <option value="veo-lite">veo-lite (Video — tối đa 3 ảnh ref)</option>
                   <option value="omni-1.2-flash">omni-1.2-flash (Video — tối đa 7 ảnh ref)</option>
                 </select>
@@ -396,9 +413,26 @@
               <div class="form-group">
                 <label>Tỷ lệ</label>
                 <select id="batchAspect">
-                  <option value="9:16">9:16 Dọc</option>
-                  <option value="16:9">16:9 Ngang</option>
-                  <option value="1:1">1:1 Vuông (Ảnh)</option>
+                  <optgroup label="Cơ bản (Ảnh &amp; Video)">
+                    <option value="9:16">9:16 Dọc</option>
+                    <option value="16:9">16:9 Ngang</option>
+                  </optgroup>
+                  <optgroup label="Cơ bản (Chỉ Ảnh)">
+                    <option value="1:1">1:1 Vuông</option>
+                    <option value="4:3">4:3</option>
+                    <option value="3:4">3:4</option>
+                  </optgroup>
+                  <optgroup label="Mở rộng (Chỉ Ảnh • flow.google.com)">
+                    <option value="21:9">21:9</option>
+                    <option value="3:2">3:2</option>
+                    <option value="2:3">2:3</option>
+                    <option value="4:5">4:5</option>
+                    <option value="5:4">5:4</option>
+                    <option value="4:1">4:1</option>
+                    <option value="8:1">8:1</option>
+                    <option value="1:4">1:4</option>
+                    <option value="1:8">1:8</option>
+                  </optgroup>
                 </select>
               </div>
               <div class="form-group">

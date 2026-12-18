@@ -314,6 +314,12 @@ const server = http.createServer(async (req, res) => {
       if (!body.profile) return sendJson(res, 200, { ok: true });
       return sendJson(res, 200, await runGflow(['auth', 'use', body.profile], { streamLogs: true }));
     }
+    if (pathname === '/api/auth/open' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const args = ['auth', 'open'];
+      if (body.profile && body.profile.trim()) args.push('--profile', body.profile.trim());
+      return sendJson(res, 200, await runGflow(args, { windowsHide: false, streamLogs: true }));
+    }
     if (pathname === '/api/credits' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const args = ['credits', 'user'];
