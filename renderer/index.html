@@ -309,11 +309,18 @@
                   <label>Thời lượng</label>
                   <select id="vidDuration">
                     <option value="">Mặc định</option>
+                    <option value="3">3 giây (Omni 1.2)</option>
                     <option value="4">4 giây</option>
+                    <option value="5">5 giây (Omni 1.2)</option>
                     <option value="6">6 giây</option>
+                    <option value="7">7 giây (Omni 1.2)</option>
                     <option value="8">8 giây</option>
-                    <option value="10">10 giây (Omni)</option>
+                    <option value="9">9 giây (Omni 1.2)</option>
+                    <option value="10">10 giây (Omni 1.2)</option>
+                    <option value="11">11 giây (Omni 1.2)</option>
                     <option value="12">12 giây (Omni 1.2)</option>
+                    <option value="13">13 giây (Omni 1.2)</option>
+                    <option value="14">14 giây (Omni 1.2)</option>
                     <option value="15">15 giây (Omni 1.2)</option>
                   </select>
                 </div>
@@ -446,17 +453,24 @@
               </div>
             </div>
 
-            <!-- Batch Video options (duration & resolution) -->
-            <div id="batchVideoOpts" class="grid-2 hidden">
+            <!-- Batch Video options (duration, resolution & credit cap) -->
+            <div id="batchVideoOpts" class="grid-3 hidden">
               <div class="form-group">
                 <label>Thời lượng video (giây)</label>
                 <select id="batchDuration">
                   <option value="">Mặc định của Flow</option>
+                  <option value="3">3 giây (Omni 1.2)</option>
                   <option value="4">4 giây</option>
+                  <option value="5">5 giây (Omni 1.2)</option>
                   <option value="6">6 giây</option>
+                  <option value="7">7 giây (Omni 1.2)</option>
                   <option value="8">8 giây</option>
-                  <option value="10">10 giây (Omni)</option>
+                  <option value="9">9 giây (Omni 1.2)</option>
+                  <option value="10">10 giây (Omni 1.2)</option>
+                  <option value="11">11 giây (Omni 1.2)</option>
                   <option value="12">12 giây (Omni 1.2)</option>
+                  <option value="13">13 giây (Omni 1.2)</option>
+                  <option value="14">14 giây (Omni 1.2)</option>
                   <option value="15">15 giây (Omni 1.2)</option>
                 </select>
               </div>
@@ -467,6 +481,10 @@
                   <option value="360p">360p (Nhanh)</option>
                   <option value="720p">720p (Nét)</option>
                 </select>
+              </div>
+              <div class="form-group">
+                <label>Giới hạn Credit / cảnh (tùy chọn)</label>
+                <input type="number" id="batchMaxCredits" min="0" placeholder="Trống = không giới hạn" />
               </div>
             </div>
 

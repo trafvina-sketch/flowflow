@@ -764,6 +764,12 @@ function getVideoPayload() {
     showToast('Chế độ R2V cần chọn ít nhất 1 ảnh tham chiếu', 'error');
     return null;
   }
+  const vidModel = $('vidModel').value;
+  const vidDuration = $('vidDuration').value;
+  if (vidModel.startsWith('veo') && vidDuration && !['4', '6', '8'].includes(vidDuration)) {
+    showToast('Veo 3.1 Lite chỉ hỗ trợ 4, 6 hoặc 8 giây (chọn Omni 1.2 Flash cho 3–15s)', 'error');
+    return null;
+  }
   const projectId = $('globalProjectSelect')?.value || '';
   return {
     kind: 'video',
@@ -772,9 +778,9 @@ function getVideoPayload() {
     initialFrame: state.startFrame,
     endFrame: state.endFrame,
     refs: [...state.vidRefs],
-    model: $('vidModel').value,
+    model: vidModel,
     aspect: $('vidAspect').value,
-    duration: $('vidDuration').value,
+    duration: vidDuration,
     resolution: $('vidResolution').value,
     count: Number($('vidCount').value),
     maxCredits: $('vidMaxCredits').value.trim(),
@@ -1008,6 +1014,7 @@ $('btnEnqueuePrompts').addEventListener('click', () => {
   const resolution = $('batchResolution')?.value || '';
   const filePfx = $('batchFilePrefix')?.value.trim() || 'Scene';
   const startNum = Math.max(1, Number($('batchStartNum')?.value) || 1);
+  const maxCredits = $('batchMaxCredits')?.value.trim() || '';
   const profile = $('globalProfileSelect').value || '';
 
   const isVideoBatch = batchType.startsWith('video');
@@ -1022,6 +1029,10 @@ $('btnEnqueuePrompts').addEventListener('click', () => {
   }
   if (isVideoBatch && aspect !== '9:16' && aspect !== '16:9') {
     showToast('Video chỉ hỗ trợ tỷ lệ 9:16 hoặc 16:9 — vui lòng chọn lại tỷ lệ', 'error');
+    return;
+  }
+  if (isVideoBatch && model.startsWith('veo') && duration && !['4', '6', '8'].includes(duration)) {
+    showToast('Veo 3.1 Lite chỉ hỗ trợ 4, 6 hoặc 8 giây (chọn Omni 1.2 Flash cho 3–15s)', 'error');
     return;
   }
 
@@ -1050,6 +1061,7 @@ $('btnEnqueuePrompts').addEventListener('click', () => {
           duration,
           resolution,
           count,
+          maxCredits,
           profile,
           filePrefix,
         });
@@ -1089,6 +1101,7 @@ $('btnEnqueuePrompts').addEventListener('click', () => {
           duration,
           resolution,
           count,
+          maxCredits,
           profile,
           filePrefix,
         });
@@ -1157,6 +1170,7 @@ $('btnEnqueuePrompts').addEventListener('click', () => {
         aspect,
         duration: isImg ? '' : duration,
         resolution: isImg ? '' : resolution,
+        maxCredits: isImg ? '' : maxCredits,
         count,
         profile,
         filePrefix,
