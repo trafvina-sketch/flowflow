@@ -26,6 +26,30 @@ if (!window.flowApi) {
       reader.readAsDataURL(file);
     });
 
+  const uploadFilesChunked = async (fileList) => {
+    const saved = [];
+    let batch = [];
+    let batchBytes = 0;
+    const MAX_BATCH_BYTES = 12 * 1024 * 1024;
+    const flush = async () => {
+      if (!batch.length) return;
+      const up = await postJson('/api/upload', { files: batch });
+      if (up && Array.isArray(up.paths)) saved.push(...up.paths);
+      batch = [];
+      batchBytes = 0;
+    };
+    for (const f of fileList) {
+      const b64 = await readFileAsBase64(f);
+      if (batch.length && batchBytes + b64.length > MAX_BATCH_BYTES) {
+        await flush();
+      }
+      batch.push({ name: f.name, base64: b64 });
+      batchBytes += b64.length;
+    }
+    await flush();
+    return saved;
+  };
+
   const pickBrowserFiles = (opts = {}) =>
     new Promise((resolve) => {
       const input = document.createElement('input');
@@ -49,12 +73,8 @@ if (!window.flowApi) {
           return resolve(['__browser_text__']);
         }
 
-        const payload = [];
-        for (const f of fileList) {
-          payload.push({ name: f.name, base64: await readFileAsBase64(f) });
-        }
-        const up = await postJson('/api/upload', { files: payload });
-        resolve(up.paths || []);
+        const paths = await uploadFilesChunked(fileList);
+        resolve(paths);
       };
       input.click();
     });
@@ -100,6 +120,11 @@ if (!window.flowApi) {
     cancelActive: () => postJson('/api/cancel'),
 
     selectFiles: (opts) => pickBrowserFiles(opts),
+    uploadDroppedFiles: async (fileList) => {
+      const files = Array.from(fileList || []).filter((f) => /\.(png|jpe?g|webp|gif)$/i.test(f.name || ''));
+      if (!files.length) return [];
+      return uploadFilesChunked(files);
+    },
     selectFolder: async () => {
       const cur = (await getJson('/api/config')).outputDir || '';
       const next = window.prompt('Nhập đường dẫn thư mục lưu kết quả trên máy:', cur);

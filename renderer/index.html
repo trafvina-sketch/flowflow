@@ -544,14 +544,19 @@
               <div id="batchImageChips" class="file-chips"></div>
             </div>
 
-            <!-- Batch R2V / I2I shared reference images picker -->
+            <!-- Batch R2V / I2I reference asset warehouse (unlimited pool with auto-match per prompt) -->
             <div id="batchRefPicker" class="form-group hidden">
               <div class="label-row">
-                <label id="batchRefLabel">Ảnh tham chiếu dùng chung cho cả loạt cảnh (Omni tối đa 7 ảnh, Veo Lite tối đa 3 ảnh)</label>
-                <button id="btnClearBatchRefs" class="link-btn danger">Xóa hết ảnh ref</button>
+                <label id="batchRefLabel">Kho ảnh tham chiếu (<span id="batchRefCount">0</span> ảnh)</label>
+                <button id="btnClearBatchRefs" class="link-btn danger">Xóa hết kho ảnh</button>
               </div>
-              <button id="btnPickBatchRefs" class="upload-dropzone compact">📎 Chọn 1 hoặc nhiều ảnh tham chiếu (nhân vật / bối cảnh)...</button>
-              <div id="batchRefChips" class="file-chips"></div>
+              <select id="batchRefMatchMode" class="select-compact">
+                <option value="auto-match" selected>🎯 Tự khớp ảnh theo tên / @Tag trong từng prompt (Kho ảnh không giới hạn)</option>
+                <option value="shared-all">📎 Gắn TẤT CẢ ảnh trong kho vào mọi prompt (chỉ khi kho ≤ giới hạn model)</option>
+              </select>
+              <button id="btnPickBatchRefs" class="upload-dropzone compact">📎 Kéo thả hoặc nhấn để thêm ảnh vào kho (không giới hạn số lượng)...</button>
+              <div id="batchRefHint" class="queue-sub"></div>
+              <div id="batchRefChips" class="file-chips scrollable"></div>
             </div>
 
             <div class="form-group">
@@ -705,6 +710,7 @@
   <div id="toastStack" class="toast-stack"></div>
 
   <script src="web-bridge.js"></script>
+  <script src="ref-matcher.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

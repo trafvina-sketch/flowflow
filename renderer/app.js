@@ -138,16 +138,59 @@ function setBusy(flag) {
   $('btnLoginNewProfile').disabled = flag;
 }
 
-function renderChips(containerId, paths) {
+function escapeHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function mergeUniquePaths(existing, incoming) {
+  const seen = new Set(existing.map((p) => p.toLowerCase()));
+  const out = [...existing];
+  for (const p of incoming) {
+    if (!p) continue;
+    const key = p.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(p);
+    }
+  }
+  out.sort((a, b) => basename(a).localeCompare(basename(b), undefined, { numeric: true, sensitivity: 'base' }));
+  return out;
+}
+
+function getMaxRefsForBatchModel(batchType, model) {
+  if (batchType === 'video-r2v') return model.startsWith('omni') ? 7 : 3;
+  if (batchType === 'image-i2i') return model === 'nano3' ? 14 : model === 'nano2-lite' ? 3 : 10;
+  return 10;
+}
+
+function renderChips(containerId, paths, onRemove = null) {
   const el = $(containerId);
   el.innerHTML = '';
-  for (const p of paths) {
+  paths.forEach((p, idx) => {
     const span = document.createElement('span');
     span.className = 'chip';
     span.title = p;
-    span.textContent = basename(p);
+    const txt = document.createElement('span');
+    txt.textContent = basename(p);
+    span.appendChild(txt);
+    if (onRemove) {
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'chip-rm';
+      rm.title = `Xóa ${basename(p)} khỏi danh sách`;
+      rm.textContent = '×';
+      rm.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onRemove(idx, p);
+      });
+      span.appendChild(rm);
+    }
     el.appendChild(span);
-  }
+  });
 }
 
 function switchTab(tabName) {
@@ -936,17 +979,23 @@ function renderQueue() {
     const [lbl, cls] = labelMap[item.status] || labelMap.pending;
     const row = document.createElement('div');
     row.className = 'queue-item';
-    const tag = item.payload.filePrefix ? `<span class="scene-tag">${item.payload.filePrefix}</span>` : '';
+    const tag = item.payload.filePrefix ? `<span class="scene-tag">${escapeHtml(item.payload.filePrefix)}</span>` : '';
+    const refNames = (item.payload.refs || []).map(basename);
+    const refPreview =
+      refNames.length > 0
+        ? ` • ${refNames.length} ảnh ref: ${escapeHtml(refNames.slice(0, 4).join(', '))}${refNames.length > 4 ? ` (+${refNames.length - 4})` : ''}`
+        : '';
     const extraInfo =
       item.payload.mode === 'i2v' && item.payload.initialFrame
-        ? ` • Ảnh: ${basename(item.payload.initialFrame)}`
-        : (item.payload.mode === 'r2v' || item.payload.mode === 'i2i') && item.payload.refs?.length
-          ? ` • ${item.payload.refs.length} ảnh ref`
+        ? ` • Ảnh: ${escapeHtml(basename(item.payload.initialFrame))}`
+        : (item.payload.mode === 'r2v' || item.payload.mode === 'i2i') && refNames.length
+          ? refPreview
           : '';
+    const fullRefTitle = refNames.length ? ` title="Ảnh ref: ${escapeHtml(refNames.join(', '))}"` : '';
     row.innerHTML = `
-      <div class="queue-meta">
-        <div class="queue-prompt">${tag}#${idx + 1} [${item.payload.kind === 'image' ? 'ẢNH' : 'VIDEO'}:${item.payload.mode.toUpperCase()}] ${item.payload.prompt}</div>
-        <div class="queue-sub">Model: ${item.payload.model} • Tỷ lệ: ${item.payload.aspect}${extraInfo}${item.note ? ' • ' + item.note : ''}</div>
+      <div class="queue-meta"${fullRefTitle}>
+        <div class="queue-prompt">${tag}#${idx + 1} [${item.payload.kind === 'image' ? 'ẢNH' : 'VIDEO'}:${item.payload.mode.toUpperCase()}] ${escapeHtml(item.payload.prompt)}</div>
+        <div class="queue-sub">Model: ${escapeHtml(item.payload.model)} • Tỷ lệ: ${escapeHtml(item.payload.aspect)}${extraInfo}${item.note ? ' • ' + escapeHtml(item.note) : ''}</div>
       </div>
       <span class="status-pill ${cls}">${lbl}</span>
       <button class="btn btn-xs btn-ghost" data-rm="${item.id}" ${item.status === 'running' ? 'disabled' : ''}>✕</button>
@@ -975,6 +1024,30 @@ $('btnImportTxt').addEventListener('click', async () => {
   showToast('Đã nạp nội dung từ file', 'success');
 });
 
+function updateBatchRefHint() {
+  const countEl = $('batchRefCount');
+  if (countEl) countEl.textContent = state.batchRefs.length;
+  const hintEl = $('batchRefHint');
+  if (!hintEl) return;
+  const batchType = $('batchType').value;
+  const model = $('batchModel').value;
+  const mode = $('batchRefMatchMode')?.value || 'auto-match';
+  const maxRefs = getMaxRefsForBatchModel(batchType, model);
+  if (mode === 'auto-match') {
+    hintEl.textContent = `Kho chứa không giới hạn (đã nạp ${state.batchRefs.length} ảnh). Khi thêm hàng đợi, mỗi prompt tự khớp tối đa ${maxRefs} ảnh theo tên file hoặc @Tag (VD: CHAR_BA_HANH, @BG_NHA_GO).`;
+  } else {
+    hintEl.textContent = `Đang bật chế độ gắn toàn bộ kho vào MỌI prompt — model ${model} giới hạn tối đa ${maxRefs} ảnh/prompt (hiện đang có ${state.batchRefs.length} ảnh).`;
+  }
+}
+
+function renderBatchRefChips() {
+  renderChips('batchRefChips', state.batchRefs, (idx) => {
+    state.batchRefs.splice(idx, 1);
+    renderBatchRefChips();
+  });
+  updateBatchRefHint();
+}
+
 function updateBatchTypeUI() {
   const val = $('batchType').value;
   const isI2v = val === 'video-i2v';
@@ -986,12 +1059,10 @@ function updateBatchTypeUI() {
   $('batchVideoOpts').classList.toggle('hidden', !isVideo);
 
   if (val === 'video-r2v') {
-    $('batchRefLabel').textContent = 'Ảnh tham chiếu R2V dùng chung cho mọi cảnh (Omni 1.2 tối đa 7 ảnh, Veo Lite tối đa 3 ảnh)';
-    $('batchPromptLabel').textContent = 'Danh sách Prompt cho từng cảnh R2V (mỗi dòng 1 cảnh — tự đánh STT / Scene)';
+    $('batchPromptLabel').textContent = 'Danh sách Prompt cho từng cảnh R2V (mỗi dòng 1 cảnh — tự đánh STT / Scene & tự khớp ảnh ref)';
     $('batchModel').value = 'omni-1.2-flash';
   } else if (val === 'image-i2i') {
-    $('batchRefLabel').textContent = 'Ảnh tham chiếu I2I dùng chung cho mọi cảnh (Nano Banana 3: tối đa 14 ảnh, 2.1: 10 ảnh, 2 Lite: 3 ảnh)';
-    $('batchPromptLabel').textContent = 'Danh sách Prompt biến đổi ảnh (mỗi dòng 1 cảnh — tự đánh STT / Scene)';
+    $('batchPromptLabel').textContent = 'Danh sách Prompt cho từng cảnh I2I (mỗi dòng 1 cảnh — tự đánh STT / Scene & tự khớp ảnh ref)';
     $('batchModel').value = 'nano2';
   } else if (isI2v) {
     $('batchPromptLabel').textContent = 'Prompt chuyển động (nhập 1 dòng dùng chung cho mọi ảnh, hoặc nhiều dòng tương ứng từng ảnh)';
@@ -1003,9 +1074,12 @@ function updateBatchTypeUI() {
     $('batchPromptLabel').textContent = 'Danh sách Prompt Ảnh theo từng cảnh (mỗi dòng 1 cảnh — tự đánh STT / Scene)';
     $('batchModel').value = 'nano2';
   }
+  updateBatchRefHint();
 }
 
 $('batchType').addEventListener('change', updateBatchTypeUI);
+$('batchModel').addEventListener('change', updateBatchRefHint);
+$('batchRefMatchMode')?.addEventListener('change', updateBatchRefHint);
 
 $('btnPickBatchImages').addEventListener('click', async () => {
   const files = await window.flowApi.selectFiles({ title: 'Chọn nhiều ảnh để tạo Video I2V hàng loạt', multi: true });
@@ -1022,17 +1096,58 @@ $('btnClearBatchImages').addEventListener('click', () => {
   renderChips('batchImageChips', []);
 });
 
-$('btnPickBatchRefs').addEventListener('click', async () => {
-  const files = await window.flowApi.selectFiles({ title: 'Chọn ảnh tham chiếu dùng chung (R2V / I2I)', multi: true });
-  if (files.length) {
-    state.batchRefs = files;
-    renderChips('batchRefChips', state.batchRefs);
-    showToast(`Đã chọn ${files.length} ảnh tham chiếu`, 'success');
+function addPathsToBatchRefs(newPaths) {
+  if (!newPaths || !newPaths.length) return;
+  const before = state.batchRefs.length;
+  state.batchRefs = mergeUniquePaths(state.batchRefs, newPaths);
+  const addedCount = state.batchRefs.length - before;
+  renderBatchRefChips();
+  showToast(
+    addedCount > 0
+      ? `Đã thêm ${addedCount} ảnh vào kho tham chiếu (tổng: ${state.batchRefs.length} ảnh)`
+      : `Các ảnh này đã có sẵn trong kho (${state.batchRefs.length} ảnh)`,
+    'success'
+  );
+}
+
+const batchRefDropzone = $('btnPickBatchRefs');
+batchRefDropzone.addEventListener('click', async () => {
+  const files = await window.flowApi.selectFiles({ title: 'Thêm ảnh vào kho tham chiếu (R2V / I2I — không giới hạn số lượng)', multi: true });
+  addPathsToBatchRefs(files);
+});
+batchRefDropzone.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  batchRefDropzone.classList.add('drag-over');
+});
+batchRefDropzone.addEventListener('dragleave', () => {
+  batchRefDropzone.classList.remove('drag-over');
+});
+batchRefDropzone.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  batchRefDropzone.classList.remove('drag-over');
+  const fileList = Array.from(e.dataTransfer?.files || []).filter((f) =>
+    /\.(png|jpe?g|webp|gif)$/i.test(f.name || '')
+  );
+  if (!fileList.length) {
+    showToast('Vui lòng kéo thả tệp ảnh (.png, .jpg, .webp, .gif)', 'error');
+    return;
+  }
+  if (typeof window.flowApi.getPathForFile === 'function') {
+    const paths = fileList.map((f) => window.flowApi.getPathForFile(f)).filter(Boolean);
+    addPathsToBatchRefs(paths);
+  } else if (typeof window.flowApi.uploadDroppedFiles === 'function') {
+    try {
+      showToast(`Đang nạp ${fileList.length} ảnh vào kho...`, 'info');
+      const paths = await window.flowApi.uploadDroppedFiles(fileList);
+      addPathsToBatchRefs(paths);
+    } catch (err) {
+      showToast(`Lỗi nạp ảnh vào kho: ${err.message || err}`, 'error');
+    }
   }
 });
 $('btnClearBatchRefs').addEventListener('click', () => {
   state.batchRefs = [];
-  renderChips('batchRefChips', []);
+  renderBatchRefChips();
 });
 
 $('btnEnqueuePrompts').addEventListener('click', () => {
@@ -1109,73 +1224,63 @@ $('btnEnqueuePrompts').addEventListener('click', () => {
     return;
   }
 
-  if (batchType === 'video-r2v') {
-    if (!state.batchRefs.length) {
-      showToast('Vui lòng chọn ít nhất 1 ảnh tham chiếu cho Video R2V hàng loạt', 'error');
-      return;
-    }
-    const maxRefs = model.startsWith('omni') ? 7 : 3;
-    if (state.batchRefs.length > maxRefs) {
-      showToast(`Model ${model} chỉ hỗ trợ tối đa ${maxRefs} ảnh tham chiếu (bạn đang chọn ${state.batchRefs.length})`, 'error');
-      return;
-    }
-    if (!lines.length) {
-      showToast('Vui lòng nhập danh sách prompt cho từng cảnh R2V', 'error');
-      return;
-    }
-    let added = 0;
-    lines.forEach((prompt, idx) => {
-      const stt = startNum + idx;
-      for (let r = 0; r < repeat; r++) {
-        const filePrefix = buildSceneFilePrefix(stt, filePfx, prompt, '', r, repeat);
-        enqueueJob({
-          kind: 'video',
-          mode: 'r2v',
-          refs: [...state.batchRefs],
-          prompt,
-          model,
-          aspect,
-          duration,
-          resolution,
-          count,
-          maxCredits,
-          profile,
-          filePrefix,
-        });
-        added++;
-      }
-    });
-    $('batchPromptsInput').value = '';
-    showToast(`Đã thêm ${added} tác vụ Video R2V (dùng ${state.batchRefs.length} ảnh ref)`, 'success');
-    return;
-  }
+  if (batchType === 'video-r2v' || batchType === 'image-i2i') {
+    const isVideoR2v = batchType === 'video-r2v';
+    const refMatchMode = $('batchRefMatchMode')?.value || 'auto-match';
+    const maxRefs = getMaxRefsForBatchModel(batchType, model);
 
-  if (batchType === 'image-i2i') {
     if (!state.batchRefs.length) {
-      showToast('Vui lòng chọn ít nhất 1 ảnh tham chiếu cho Ảnh I2I hàng loạt', 'error');
-      return;
-    }
-    const maxImgRefs = model === 'nano3' ? 14 : model === 'nano2-lite' ? 3 : 10;
-    if (state.batchRefs.length > maxImgRefs) {
-      showToast(`Model ${model} chỉ hỗ trợ tối đa ${maxImgRefs} ảnh tham chiếu (bạn đang chọn ${state.batchRefs.length})`, 'error');
+      showToast(`Vui lòng thêm ít nhất 1 ảnh vào kho tham chiếu cho ${isVideoR2v ? 'Video R2V' : 'Ảnh I2I'}`, 'error');
       return;
     }
     if (!lines.length) {
-      showToast('Vui lòng nhập danh sách prompt', 'error');
+      showToast('Vui lòng nhập danh sách prompt cho từng cảnh', 'error');
       return;
     }
+
+    // Chỉ kiểm tra giới hạn theo TỔNG KHO khi người dùng chọn chế độ gắn tất cả ảnh vào MỌI prompt
+    if (refMatchMode === 'shared-all' && state.batchRefs.length > maxRefs) {
+      showToast(
+        `Chế độ "Gắn tất cả" chỉ hỗ trợ tối đa ${maxRefs} ảnh/prompt cho model ${model} (kho đang có ${state.batchRefs.length} ảnh). Hãy chuyển sang "Tự khớp ảnh theo tên / @Tag" để dùng kho không giới hạn!`,
+        'error'
+      );
+      return;
+    }
+
     let added = 0;
+    let refSceneCount = 0;
+    let fallbackSceneCount = 0;
+    const overLimitScenes = [];
+
     lines.forEach((prompt, idx) => {
       const stt = startNum + idx;
+      const matchedRefs =
+        refMatchMode === 'auto-match'
+          ? (window.RefMatcher ? window.RefMatcher.matchRefsForPrompt(prompt, state.batchRefs) : [...state.batchRefs])
+          : [...state.batchRefs];
+
+      if (matchedRefs.length > maxRefs) {
+        const previewLabel = buildSceneFilePrefix(stt, filePfx, prompt, '', 0, 1);
+        overLimitScenes.push(`${previewLabel} (${matchedRefs.length}/${maxRefs} ảnh)`);
+        return;
+      }
+
+      const useRefMode = matchedRefs.length > 0;
+      if (useRefMode) refSceneCount++;
+      else fallbackSceneCount++;
+
       for (let r = 0; r < repeat; r++) {
         const filePrefix = buildSceneFilePrefix(stt, filePfx, prompt, '', r, repeat);
         enqueueJob({
-          kind: 'image',
-          mode: 'i2i',
-          refs: [...state.batchRefs],
+          kind: isVideoR2v ? 'video' : 'image',
+          mode: isVideoR2v ? (useRefMode ? 'r2v' : 't2v') : (useRefMode ? 'i2i' : 't2i'),
+          refs: matchedRefs,
           prompt,
           model,
           aspect,
+          duration: isVideoR2v ? duration : '',
+          resolution: isVideoR2v ? resolution : '',
+          maxCredits: isVideoR2v ? maxCredits : '',
           count,
           profile,
           filePrefix,
@@ -1183,8 +1288,24 @@ $('btnEnqueuePrompts').addEventListener('click', () => {
         added++;
       }
     });
-    $('batchPromptsInput').value = '';
-    showToast(`Đã thêm ${added} tác vụ Ảnh I2I vào hàng đợi`, 'success');
+
+    if (added > 0 && overLimitScenes.length === 0) {
+      $('batchPromptsInput').value = '';
+    }
+    if (overLimitScenes.length > 0) {
+      showToast(
+        `Đã thêm ${added} cảnh hợp lệ. Bỏ qua ${overLimitScenes.length} cảnh vượt giới hạn ${maxRefs} ảnh ref/prompt: ${overLimitScenes.slice(0, 3).join(', ')}`,
+        'error'
+      );
+    } else {
+      const modeLbl = isVideoR2v ? 'R2V' : 'I2I';
+      const fallbackLbl = isVideoR2v ? 'T2V' : 'T2I';
+      const detail =
+        fallbackSceneCount > 0
+          ? ` (${refSceneCount} cảnh ${modeLbl} khớp ảnh ref, ${fallbackSceneCount} cảnh không khớp → chạy ${fallbackLbl})`
+          : ` (tự khớp đúng ảnh ref từ kho ${state.batchRefs.length} ảnh)`;
+      showToast(`Đã thêm ${added} tác vụ ${isVideoR2v ? 'Video' : 'Ảnh'}${detail}`, 'success');
+    }
     return;
   }
 

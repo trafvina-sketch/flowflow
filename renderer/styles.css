@@ -520,9 +520,14 @@ select option { background: #121722; color: var(--text); }
   text-align: center;
 }
 .upload-dropzone.compact { padding: 10px; font-size: 12.5px; }
-.upload-dropzone:hover { border-color: var(--primary); color: var(--text); background: rgba(91, 124, 255, 0.05); }
+.upload-dropzone:hover, .upload-dropzone.drag-over {
+  border-color: var(--primary);
+  color: var(--text);
+  background: rgba(91, 124, 255, 0.1);
+}
 
 .file-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.file-chips.scrollable { max-height: 118px; overflow-y: auto; padding-right: 4px; }
 .chip {
   background: var(--surface-2);
   border: 1px solid var(--border-strong);
@@ -534,7 +539,20 @@ select option { background: #121722; color: var(--text); }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
+.chip-rm {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.chip-rm:hover { color: #ff8b8e; }
 
 /* ADVANCED COLLAPSIBLE */
 .advanced-box {
