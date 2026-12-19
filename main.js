@@ -433,14 +433,17 @@ function compareSemver(a, b) {
   return 0;
 }
 
-function fetchJsonHttps(url) {
+function fetchJsonHttps(url, redirectCount = 0) {
   return new Promise((resolve, reject) => {
+    if (redirectCount > 8) return reject(new Error('Quá nhiều lượt chuyển hướng (redirect)'));
     const req = https.get(
       url,
       { headers: { 'User-Agent': 'Flow-Veo-Studio-Updater', Accept: 'application/vnd.github+json' } },
       (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          return resolve(fetchJsonHttps(res.headers.location));
+          res.resume();
+          const nextUrl = new URL(res.headers.location, url).toString();
+          return resolve(fetchJsonHttps(nextUrl, redirectCount + 1));
         }
         let data = '';
         res.on('data', (c) => (data += c));
@@ -450,16 +453,19 @@ function fetchJsonHttps(url) {
         });
       }
     );
+    req.setTimeout(20000, () => req.destroy(new Error('Hết thời gian chờ kết nối GitHub')));
     req.on('error', reject);
   });
 }
 
-function downloadFileHttps(url, destPath, expectedSize = 0, onProgress = null) {
+function downloadFileHttpsOnce(url, destPath, expectedSize = 0, onProgress = null, redirectCount = 0) {
   return new Promise((resolve, reject) => {
+    if (redirectCount > 8) return reject(new Error('Quá nhiều lượt chuyển hướng (redirect)'));
     const req = https.get(url, { headers: { 'User-Agent': 'Flow-Veo-Studio-Updater' } }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        return resolve(downloadFileHttps(res.headers.location, destPath, expectedSize, onProgress));
+        const nextUrl = new URL(res.headers.location, url).toString();
+        return resolve(downloadFileHttpsOnce(nextUrl, destPath, expectedSize, onProgress, redirectCount + 1));
       }
       if (res.statusCode !== 200) {
         res.resume();
@@ -506,8 +512,28 @@ function downloadFileHttps(url, destPath, expectedSize = 0, onProgress = null) {
         reject(err);
       });
     });
-    req.on('error', reject);
+    req.setTimeout(30000, () => req.destroy(new Error('Kết nối tải file bị gián đoạn (timeout)')));
+    req.on('error', (err) => {
+      try { fs.unlinkSync(destPath); } catch (_e) {}
+      reject(err);
+    });
   });
+}
+
+async function downloadFileHttps(url, destPath, expectedSize = 0, onProgress = null) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      return await downloadFileHttpsOnce(url, destPath, expectedSize, onProgress);
+    } catch (err) {
+      lastErr = err;
+      try { fs.unlinkSync(destPath); } catch (_e) {}
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    }
+  }
+  throw lastErr;
 }
 
 ipcMain.handle('check-app-update', async () => {

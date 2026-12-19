@@ -27,6 +27,12 @@ jobs:
       - name: Build Portable EXE
         run: npm run build:exe
 
+      - name: Package ZIP bundle for browser download
+        shell: pwsh
+        run: |
+          if (Test-Path dist/Flow-Veo-Studio-DuongTho.zip) { Remove-Item dist/Flow-Veo-Studio-DuongTho.zip -Force }
+          Compress-Archive -Path dist/Flow-Veo-Studio-DuongTho.exe, HUONG_DAN_SU_DUNG.txt -DestinationPath dist/Flow-Veo-Studio-DuongTho.zip -CompressionLevel Optimal
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -34,5 +40,6 @@ jobs:
           body_path: RELEASE_NOTES.md
           files: |
             dist/Flow-Veo-Studio-DuongTho.exe
+            dist/Flow-Veo-Studio-DuongTho.zip
             HUONG_DAN_SU_DUNG.txt
           generate_release_notes: false

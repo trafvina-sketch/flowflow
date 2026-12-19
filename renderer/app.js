@@ -353,6 +353,8 @@ async function loadInit() {
   if (state.config.appVersion && $('appVersionBadge')) {
     $('appVersionBadge').textContent = `by Đường Thọ • v${state.config.appVersion}`;
   }
+  // Check GitHub Releases immediately in background without waiting for gflow CLI calls
+  checkForAppUpdate(true);
   $('settingsOutputDir').value = state.config.outputDir || '';
   $('settingsProxy').value = state.config.proxy || '';
   $('settingsBrowserVis').value = state.config.browserVisibility || 'auto';
@@ -376,9 +378,6 @@ async function loadInit() {
   }
   await refreshProfiles();
   await refreshProjects();
-
-  // Silently check GitHub Releases for newer app version
-  checkForAppUpdate(true);
 }
 
 async function refreshProjects(selectId = null) {
@@ -469,7 +468,7 @@ async function checkForAppUpdate(silent = false) {
 
 $('btnCheckAppUpdate')?.addEventListener('click', () => checkForAppUpdate(false));
 $('btnManualUpdate')?.addEventListener('click', () => {
-  const url = pendingUpdateInfo?.downloadUrl || pendingUpdateInfo?.releaseUrl || 'https://github.com/trafvina-sketch/flowflow/releases/latest';
+  const url = pendingUpdateInfo?.releaseUrl || 'https://github.com/trafvina-sketch/flowflow/releases/latest';
   window.flowApi.openExternal(url);
 });
 if (window.flowApi.onUpdateProgress) {
